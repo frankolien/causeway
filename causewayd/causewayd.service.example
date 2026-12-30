@@ -1,0 +1,22 @@
+[Unit]
+Description=Causeway Cross-Cluster Name Sync & DNS Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/causewayd \
+  --cluster=a \
+  --peer-cluster=fra \
+  --api=10.132.0.2:7400 \
+  --api-key-file=/path/to/virtax-one/.virtax-state/api-key \
+  --network=cw-link \
+  --dns-listen=10.64.0.1:5353 \
+  --sync-listen=169.254.200.1:7453 \
+  --peer-sync=http://169.254.200.2:7453 \
+  --nft-sync=true
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

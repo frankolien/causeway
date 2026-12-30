@@ -1,0 +1,27 @@
+# Compiled binaries
+/causewayd/causewayd
+/relay/causeway-relay
+*.test
+*.out
+
+# Secrets and keys
+*.key
+*.pem
+*.secret
+.env
+.env.*
+*-key.json
+credentials*.json
+
+# Archives and recordings
+*.tar.gz
+*.bundle
+*.mp4
+*.mov
+*.webm
+
+# Editor and OS files
+.DS_Store
+*.swp
+.idea/
+.vscode/

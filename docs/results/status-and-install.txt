@@ -1,0 +1,28 @@
+# Causeway Status & Idempotent Setup Output
+Timestamp: 2026-12-30T22:48:13.832Z
+
+=== Final causeway status (both hosts) ===
+--- causeway-a ---
+Causeway cluster: a <-> fra  (network: cw-link)
+Path:      responder (direct/roaming)  |  peer RTT: 12.64 ms
+WireGuard: wg0 (port 51820, pubkey ru7vPXbakcgt1IvkhvJCWc1mFqgBWxn3ru+3hhInE3Q=)
+  peer Rel4yFa08mR1f7l6gT4QSYKPllVTyGhKEEzFuvaX6EE=
+    endpoint: 67.213.121.191:51820  |  handshake: 40s ago  |  rx: 214.72 MiB  tx: 109.38 MiB
+Local linked machines (1):
+  cw-1.a.causeway              10.64.0.2       (mch_e7d7e952e718d80da387)
+Remote linked machines (2):
+  cw-1.fra.causeway            172.20.0.2      (mch_f9ca4e65fac06617f256)
+  cw-other.fra.causeway        172.20.0.3      (mch_cca2270785bba132657f)
+--- fra-probe ---
+Causeway cluster: fra <-> a  (network: cw-link)
+Path:      direct (auto)  |  active: 34.156.6.238:51820  |  RTT: 12.59 ms (direct: 12.59 ms, relay: 12.76 ms)
+Failover:  3 failovers, 3 failbacks  |  last switch: auto failback (rtt=12.51ms)
+WireGuard: wg0 (port 51820, pubkey Rel4yFa08mR1f7l6gT4QSYKPllVTyGhKEEzFuvaX6EE=)
+  peer ru7vPXbakcgt1IvkhvJCWc1mFqgBWxn3ru+3hhInE3Q=
+    endpoint: 34.156.6.238:51820  |  handshake: 40s ago  |  rx: 108.10 MiB  tx: 216.03 MiB
+Local linked machines (2):
+  cw-1.fra.causeway            172.20.0.2      (mch_f9ca4e65fac06617f256)
+  cw-other.fra.causeway        172.20.0.3      (mch_cca2270785bba132657f)
+Remote linked machines (1):
+  cw-1.a.causeway              10.64.0.2       (mch_e7d7e952e718d80da387)
+

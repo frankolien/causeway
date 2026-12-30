@@ -1,0 +1,32 @@
+# Causeway Cross-Site Gate Regression Results
+Timestamp: 2026-12-30T22:48:13.832Z
+Topology: causeway-a (GCP europe-west1-b, 34.156.6.238, 10.64.0.0/10) <-> fra-probe (boxd FRA behind NAT 67.213.121.191, 172.20.0.0/14)
+MTU/MSS: wg0 MTU 1392, TCP MSS clamp 1352
+
+## 1. Ping & DF-MTU
+- A cw-1 -> cw-1.fra.causeway (10 pings): 10/10 received, 0% loss, rtt min/avg/max/mdev = 12.604/12.751/12.918/0.092 ms
+- FRA cw-1 -> cw-1.a.causeway (10 pings): 10/10 received, 0% loss, rtt min/avg/max/mdev = 12.585/12.759/12.906/0.103 ms
+- DF ping 1364B payload (1392B IP = wg0 MTU) A -> FRA: 3/3 received, 0% loss, avg 12.845 ms
+- DF ping 1364B payload (1392B IP = wg0 MTU) FRA -> A: 3/3 received, 0% loss, avg 12.634 ms
+
+## 2. 100 MiB TCP Transfer with SHA-256 (Both Ways)
+- Direction A -> FRA:
+  tx_bytes=104857600 elapsed_s=1.478 mbps=541.2 (MiB*8/s) sha256=16564adb112a7a9e855ad1d67bd4ee030ae4d195896e9b0d0966db01efcb87b3
+  FRA rx_bytes=104857600 sha256=16564adb112a7a9e855ad1d67bd4ee030ae4d195896e9b0d0966db01efcb87b3 (MATCH)
+- Direction FRA -> A:
+  tx_bytes=104857600 elapsed_s=1.005 mbps=795.9 (MiB*8/s) sha256=1b2013399657a5d95b43f4d762caa24ee91ae16d68f179891552d76d60418132
+  A rx_bytes=104857600 sha256=1b2013399657a5d95b43f4d762caa24ee91ae16d68f179891552d76d60418132 (MATCH)
+
+## 3. Full-Size UDP (200 x 1350B Both Ways)
+- A -> FRA: sent=200, received=200/200, bytes=270000 (0% loss)
+- FRA -> A: sent=200, received=200/200, bytes=270000 (0% loss)
+
+## 4. Isolation Matrix
+- Unlinked A cw-other (10.64.0.3, net cw-other-net) -> FRA cw-1 (172.20.0.2): 2 transmitted, 0 received, 100% loss; nft counter blocked_out incremented 0 -> 2 packets (168 bytes)
+- Unlinked A cw-other -> DNS query cw-1.fra.causeway: [EMPTY] (unlinked VM does not match DNS DNAT @linked_local)
+- Linked FRA cw-1 (172.20.0.2) -> unlinked A cw-other (10.64.0.3): 2 transmitted, 0 received, 100% loss (dropped at source host forward chain)
+
+## 5. Fail-Closed Blackhole & Idempotent Recovery
+- With wg0 down on causeway-a: ip route get 172.20.0.2 -> RTNETLINK answers: Invalid argument (blackhole 172.20.0.0/14 metric 42760)
+- Ping A cw-1 -> 172.20.0.2 with wg0 down: 2 transmitted, 0 received, 100% loss (0 packets leaked to underlay)
+- Recovery via 'sudo causeway up /etc/causeway/causeway.conf': restored wg0, nft, causewayd idempotently; ping cw-1.fra.causeway 2/2 received (avg 12.648 ms)

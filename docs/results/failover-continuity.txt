@@ -1,0 +1,62 @@
+# Causeway Failover & Failback TCP Continuity Proof
+Timestamp: 2026-12-30T22:43:43.460Z
+Config: probe_interval=120ms, probe_timeout=100ms, failover_threshold=3, failback_interval=10s, fast-reprobe=15ms, post-switch 3-probe roam burst
+Topology: fra-probe (boxd FRA behind NAT) -> causeway-a (GCP Belgium 34.156.6.238) via blind relay causeway-b (34.14.84.190:51821)
+
+MCH_FRA=mch_f9ca4e65fac06617f256 MCH_A=mch_e7d7e952e718d80da387
+[22:43:00.889Z] Injecting nft drop on fra-probe
+=== Mid-test status (should be relay) ===
+Causeway cluster: fra <-> a  (network: cw-link)
+Path:      relay (auto)  |  active: 34.14.84.190:51821  |  RTT: 13.88 ms (direct: 13.46 ms, relay: 13.88 ms)
+Failover:  2 failovers, 1 failbacks  |  last switch: auto failover (3 missed probes)
+WireGuard: wg0 (port 51820, pubkey Rel4yFa08mR1f7l6gT4QSYKPllVTyGhKEEzFuvaX6EE=)
+  peer ru7vPXbakcgt1IvkhvJCWc1mFqgBWxn3ru+3hhInE3Q=
+    endpoint: 34.14.84.190:51821  |  handshake: 54s ago  |  rx: 893.4 KiB  tx: 1.12 MiB
+Local linked machines (2):
+  cw-1.fra.causeway            172.20.0.2      (mch_f9ca4e65fac06617f256)
+  cw-other.fra.causeway        172.20.0.3      (mch_cca2270785bba132657f)
+Remote linked machines (1):
+  cw-1.a.causeway              10.64.0.2       (mch_e7d7e952e718d80da387)
+[22:43:09.856Z] Restoring direct path on fra-probe
+=== Client Output ===
+seq=0001 gaps=0 dt=0.0ms
+seq=0045 gaps=0  <-- PAUSE 767.8ms
+seq=0050 gaps=0 dt=0.0ms
+seq=0100 gaps=0 dt=100.6ms
+seq=0150 gaps=0 dt=99.7ms
+seq=0200 gaps=0 dt=100.5ms
+seq=0250 gaps=0 dt=100.1ms
+seq=0300 gaps=0 dt=100.3ms
+seq=0350 gaps=0 dt=100.3ms
+DONE: 350/350 received, gaps=0, max_pause_ms=767.8, pauses=1
+=== Server Output ===
+=== fra-probe journal (last 12 lines) ===
+Dec 30 22:42:00 fra-probe causewayd[20462]: 2026/12/30 22:42:00 [path] probing direct endpoint 34.156.6.238:51820 for failback...
+Dec 30 22:42:00 fra-probe causewayd[20462]: 2026/12/30 22:42:00 [path] direct still unreachable (0/2 probes); staying on relay 34.14.84.190:51821 (next probe in 20s)
+Dec 30 22:42:20 fra-probe causewayd[20462]: 2026/12/30 22:42:20 [path] probing direct endpoint 34.156.6.238:51820 for failback...
+Dec 30 22:42:20 fra-probe causewayd[20462]: 2026/12/30 22:42:20 [path] FAILBACK succeeded -> direct 34.156.6.238:51820 (rtt=12.43ms)
+Dec 30 22:42:25 fra-probe causewayd[20462]: 2026/12/30 22:42:25 [path] manual switch -> direct (34.156.6.238:51820)
+Dec 30 22:42:25 fra-probe causewayd[20462]: 2026/12/30 22:42:25 [path] automatic failover/failback re-enabled (mode=direct)
+Dec 30 22:42:51 fra-probe causewayd[20462]: 2026/12/30 22:42:51 [path] manual switch -> direct (34.156.6.238:51820)
+Dec 30 22:42:51 fra-probe causewayd[20462]: 2026/12/30 22:42:51 [path] automatic failover/failback re-enabled (mode=direct)
+Dec 30 22:43:01 fra-probe causewayd[20462]: 2026/12/30 22:43:01 [path] FAILOVER triggered: 3 consecutive probe failures (Get "http://169.254.200.1:7453/ping": context deadline exceeded); switching 34.156.6.238:51820 -> relay 34.14.84.190:51821
+Dec 30 22:43:01 fra-probe causewayd[20462]: 2026/12/30 22:43:01 [path] relay active 34.14.84.190:51821 (roam+rtt=25.41ms, total=41.52ms)
+Dec 30 22:43:11 fra-probe causewayd[20462]: 2026/12/30 22:43:11 [path] probing direct endpoint 34.156.6.238:51820 for failback...
+Dec 30 22:43:11 fra-probe causewayd[20462]: 2026/12/30 22:43:11 [path] FAILBACK succeeded -> direct 34.156.6.238:51820 (rtt=12.23ms)
+=== Final fra-probe status & nft tables ===
+Causeway cluster: fra <-> a  (network: cw-link)
+Path:      direct (auto)  |  active: 34.156.6.238:51820  |  RTT: 12.74 ms (direct: 12.74 ms, relay: 13.23 ms)
+Failover:  2 failovers, 2 failbacks  |  last switch: auto failback (rtt=12.23ms)
+WireGuard: wg0 (port 51820, pubkey Rel4yFa08mR1f7l6gT4QSYKPllVTyGhKEEzFuvaX6EE=)
+  peer ru7vPXbakcgt1IvkhvJCWc1mFqgBWxn3ru+3hhInE3Q=
+    endpoint: 34.156.6.238:51820  |  handshake: 1m21s ago  |  rx: 964.1 KiB  tx: 1.21 MiB
+Local linked machines (2):
+  cw-1.fra.causeway            172.20.0.2      (mch_f9ca4e65fac06617f256)
+  cw-other.fra.causeway        172.20.0.3      (mch_cca2270785bba132657f)
+Remote linked machines (1):
+  cw-1.a.causeway              10.64.0.2       (mch_e7d7e952e718d80da387)
+table ip virtax-single-node
+table ip virtax-net
+table ip virtax-unanswered
+table inet causeway
+

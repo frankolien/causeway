@@ -1,0 +1,18 @@
+# Causeway Event-Driven Name Sync Propagation Test
+Timestamp: 2026-12-30T22:48:13.832Z
+Topology: fra-probe (boxd FRA) -> causeway-a (GCP Belgium)
+
+## Create Propagation (cw-live on FRA cw-link -> resolvable from A cw-1)
+- Machine created: mch_739155ed08f80b29d64b (cw-live -> 172.20.0.4)
+- FRA causewayd received Cluster/Events created & upserted: 2026-12-30T22:46:55.419356+00:00
+- A causewayd received peer push (v2) & updated @linked_remote: 2026-12-30T22:46:55.445299+00:00
+- End-to-end propagation latency (FRA -> A): 25.9 ms
+- Resolution from A cw-1: dig +short cw-live.fra.causeway -> 172.20.0.4
+- Ping from A cw-1: 2/2 received, rtt min/avg/max = 12.843/13.114/13.386 ms
+- Upstream internet DNS still working: dig +short example.com -> 104.20.23.154
+
+## Delete Propagation (cw-live removed on FRA -> gone on A cw-1)
+- FRA causewayd received Cluster/Events removed: 2026-12-30T22:47:44.763950+00:00
+- A causewayd received peer push (v3) & updated @linked_remote: 2026-12-30T22:47:44.797252+00:00
+- End-to-end removal latency (FRA -> A): 33.3 ms
+- Resolution from A cw-1 after delete: [EMPTY]

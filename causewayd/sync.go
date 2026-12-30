@@ -39,6 +39,10 @@ func (s *SyncServer) TriggerPush() {
 
 func (s *SyncServer) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("pong\n"))
+	})
 	mux.HandleFunc("/records", func(w http.ResponseWriter, r *http.Request) {
 		snap := s.store.LocalSnapshot()
 		w.Header().Set("Content-Type", "application/json")

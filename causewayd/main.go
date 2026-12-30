@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -27,7 +31,52 @@ func extractLinkedRecord(p VirtaxPlaced, linkedNetID string) (MachineRecord, boo
 	return MachineRecord{}, false
 }
 
+func runPathCLI(args []string) {
+	fs := flag.NewFlagSet("path", flag.ExitOnError)
+	addr := fs.String("addr", "http://127.0.0.1:7454", "causewayd local control address")
+	_ = fs.Parse(args)
+
+	action := "status"
+	if fs.NArg() > 0 {
+		action = fs.Arg(0)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	var resp *http.Response
+	var err error
+	base := strings.TrimRight(*addr, "/")
+	switch action {
+	case "status":
+		resp, err = client.Get(base + "/path")
+	case "direct", "relay", "auto":
+		resp, err = client.Post(base+"/path/switch?mode="+action, "text/plain", nil)
+	default:
+		fmt.Fprintf(os.Stderr, "usage: causeway path [--addr=http://127.0.0.1:7454] <status|direct|relay|auto>\n")
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "HTTP %d: %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
+		os.Exit(1)
+	}
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, body, "", "  ") == nil {
+		fmt.Println(pretty.String())
+	} else {
+		fmt.Print(string(body))
+	}
+}
+
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "path" {
+		runPathCLI(os.Args[2:])
+		return
+	}
+
 	cluster := flag.String("cluster", "", "local cluster name (e.g. a or fra)")
 	peerCluster := flag.String("peer-cluster", "", "remote cluster name (e.g. fra or a)")
 	apiAddr := flag.String("api", "", "virtax control API address (host:7400)")
@@ -38,6 +87,17 @@ func main() {
 	syncListen := flag.String("sync-listen", "", "peer sync HTTP listen addr on wg0 (e.g. 169.254.200.1:7453)")
 	peerSync := flag.String("peer-sync", "", "peer sync HTTP URL (e.g. http://169.254.200.2:7453)")
 	nftSync := flag.Bool("nft-sync", true, "dynamically update nftables @linked_local and @linked_remote sets")
+
+	// Path failover & control flags
+	controlListen := flag.String("control-listen", "127.0.0.1:7454", "local HTTP control listen addr (empty to disable)")
+	wgIface := flag.String("wg-iface", "wg0", "WireGuard interface name")
+	wgPeer := flag.String("wg-peer", "", "WireGuard peer public key (enables path controller when set with direct & relay endpoints)")
+	directEndpoint := flag.String("direct-endpoint", "", "direct WireGuard peer endpoint (ip:port)")
+	relayEndpoint := flag.String("relay-endpoint", "", "relay WireGuard endpoint (ip:port)")
+	probeInterval := flag.Duration("probe-interval", 500*time.Millisecond, "path health probe interval over wg0")
+	probeTimeout := flag.Duration("probe-timeout", 450*time.Millisecond, "path health probe timeout")
+	failoverThreshold := flag.Int("failover-threshold", 4, "consecutive probe failures before failing over to relay")
+	failbackInterval := flag.Duration("failback-interval", 10*time.Second, "interval between direct failback probes while on relay")
 	flag.Parse()
 
 	if *cluster == "" || *peerCluster == "" || *apiAddr == "" || *dnsListen == "" || *syncListen == "" {
@@ -62,6 +122,17 @@ func main() {
 	vc := NewVirtaxClient(*apiAddr, apiKey)
 	store := NewRecordStore(*cluster, *peerCluster)
 	syncer := NewSyncServer(store, *peerSync, *nftSync)
+	pathCtrl := NewPathController(PathConfig{
+		Iface:             *wgIface,
+		PeerPubKey:        *wgPeer,
+		DirectEndpoint:    *directEndpoint,
+		RelayEndpoint:     *relayEndpoint,
+		PeerSyncURL:       *peerSync,
+		ProbeInterval:     *probeInterval,
+		ProbeTimeout:      *probeTimeout,
+		FailoverThreshold: *failoverThreshold,
+		FailbackInterval:  *failbackInterval,
+	})
 
 	// Resolve linked network name -> ID
 	linkedNetID := *networkName
@@ -82,8 +153,8 @@ func main() {
 		}
 		linkedNetID = found
 	}
-	log.Printf("causewayd starting: cluster=%s peer=%s network=%s(%s) api=%s dns=%s sync=%s",
-		*cluster, *peerCluster, *networkName, linkedNetID, *apiAddr, *dnsListen, *syncListen)
+	log.Printf("causewayd starting: cluster=%s peer=%s network=%s(%s) api=%s dns=%s sync=%s pathCtrl=%v",
+		*cluster, *peerCluster, *networkName, linkedNetID, *apiAddr, *dnsListen, *syncListen, pathCtrl.Enabled())
 
 	fullResync := func() error {
 		machines, err := vc.ListMachines(ctx, linkedNetID)
@@ -122,6 +193,26 @@ func main() {
 		}
 	}()
 	go syncer.RunSyncLoop(ctx)
+
+	// Start local HTTP control API (for causeway path CLI & health)
+	var ctrlSrv *http.Server
+	if *controlListen != "" {
+		ctrlMux := http.NewServeMux()
+		pathCtrl.RegisterRoutes(ctrlMux)
+		ctrlMux.Handle("/healthz", syncer.Handler())
+		ctrlSrv = &http.Server{Addr: *controlListen, Handler: ctrlMux}
+		go func() {
+			log.Printf("control HTTP listening on %s", *controlListen)
+			if err := ctrlSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Printf("control HTTP server error: %v", err)
+			}
+		}()
+	}
+
+	// Start path failover controller if configured
+	if pathCtrl.Enabled() {
+		go pathCtrl.Run(ctx)
+	}
 
 	// Start DNS server (UDP + TCP)
 	upstreams := detectUpstreams(*upstream)
@@ -168,7 +259,7 @@ func main() {
 								syncer.TriggerPush()
 							}
 						} else {
-							log.Printf("event %s GetMachine(%s) error: %v", ev.Kind, ev.Machine, err)
+							log.Printf("event %s GetMachine(%d) error: %v", ev.Kind, ev.At, err)
 						}
 						return
 					}
@@ -215,6 +306,9 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer shutdownCancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	if ctrlSrv != nil {
+		_ = ctrlSrv.Shutdown(shutdownCtx)
+	}
 	_ = udpSrv.Shutdown()
 	_ = tcpSrv.Shutdown()
 }

@@ -1,0 +1,35 @@
+# Causeway cluster configuration (for 'sudo causeway up /etc/causeway/causeway.conf')
+# See README.md for full two-cluster walkthrough.
+
+# Logical cluster names (used in DNS: <machine>.<cluster>.causeway)
+CLUSTER=fra
+PEER_CLUSTER=a
+
+# Remote cluster's virtax VM CIDR (must not overlap with local cluster's CIDR)
+REMOTE_CIDR=10.64.0.0/10
+
+# Point-to-point WireGuard host addresses (for causewayd sync & probes)
+WG_LOCAL_IP=169.254.200.2/30
+WG_PEER_IP=169.254.200.1
+WG_PORT=51820
+WG_KEY_FILE=/etc/wireguard/causeway.key
+
+# Peer WireGuard public key (run 'sudo ./scripts/install.sh key' on the peer)
+PEER_PUBKEY=<peer-wireguard-public-key>
+
+# Peer direct UDP endpoint (omit on responder behind a static IP if peer initiates through NAT)
+PEER_ENDPOINT=34.156.6.238:51820
+
+# Optional blind UDP relay endpoint (enables automatic failover & failback)
+RELAY_ENDPOINT=34.14.84.190:51821
+
+# Virtax cluster connection & linked network name
+LINKED_NETWORK=cw-link
+VIRTAX_API=10.33.155.74:7400
+VIRTAX_API_KEY_FILE=/home/boxd/virtax-one/.virtax-state/api-key
+
+# Optional failover tuning (defaults shown)
+PROBE_INTERVAL=150ms
+PROBE_TIMEOUT=100ms
+FAILOVER_THRESHOLD=3
+FAILBACK_INTERVAL=10s

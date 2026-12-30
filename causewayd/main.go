@@ -72,9 +72,18 @@ func runPathCLI(args []string) {
 }
 
 func main() {
-	if len(os.Args) >= 2 && os.Args[1] == "path" {
-		runPathCLI(os.Args[2:])
-		return
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "path":
+			runPathCLI(os.Args[2:])
+			return
+		case "status":
+			runStatusCLI(os.Args[2:])
+			return
+		case "up":
+			runUpCLI(os.Args[2:])
+			return
+		}
 	}
 
 	cluster := flag.String("cluster", "", "local cluster name (e.g. a or fra)")
@@ -94,9 +103,9 @@ func main() {
 	wgPeer := flag.String("wg-peer", "", "WireGuard peer public key (enables path controller when set with direct & relay endpoints)")
 	directEndpoint := flag.String("direct-endpoint", "", "direct WireGuard peer endpoint (ip:port)")
 	relayEndpoint := flag.String("relay-endpoint", "", "relay WireGuard endpoint (ip:port)")
-	probeInterval := flag.Duration("probe-interval", 500*time.Millisecond, "path health probe interval over wg0")
-	probeTimeout := flag.Duration("probe-timeout", 450*time.Millisecond, "path health probe timeout")
-	failoverThreshold := flag.Int("failover-threshold", 4, "consecutive probe failures before failing over to relay")
+	probeInterval := flag.Duration("probe-interval", 150*time.Millisecond, "path health probe interval over wg0")
+	probeTimeout := flag.Duration("probe-timeout", 100*time.Millisecond, "path health probe timeout")
+	failoverThreshold := flag.Int("failover-threshold", 3, "consecutive probe failures before failing over to relay")
 	failbackInterval := flag.Duration("failback-interval", 10*time.Second, "interval between direct failback probes while on relay")
 	flag.Parse()
 
@@ -200,6 +209,28 @@ func main() {
 		ctrlMux := http.NewServeMux()
 		pathCtrl.RegisterRoutes(ctrlMux)
 		ctrlMux.Handle("/healthz", syncer.Handler())
+		ctrlMux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+			ps := pathCtrl.Status()
+			rtt := ps.LastRTTMs
+			if !ps.Enabled || rtt <= 0 {
+				rtt = measurePeerPing(r.Context(), *peerSync)
+			}
+			resp := StatusResponse{
+				Cluster:        *cluster,
+				PeerCluster:    *peerCluster,
+				Network:        *networkName,
+				DNSListen:      *dnsListen,
+				SyncListen:     *syncListen,
+				PeerSync:       *peerSync,
+				PeerRTTMs:      rtt,
+				WireGuard:      WgDumpAll(*wgIface),
+				Path:           ps,
+				LocalMachines:  store.LocalRecords(),
+				RemoteMachines: store.RemoteRecords(),
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		})
 		ctrlSrv = &http.Server{Addr: *controlListen, Handler: ctrlMux}
 		go func() {
 			log.Printf("control HTTP listening on %s", *controlListen)

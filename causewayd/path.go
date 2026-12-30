@@ -49,8 +49,69 @@ type PathStatus struct {
 	LastSwitchReason string    `json:"last_switch_reason,omitempty"`
 }
 
+type WgPeerInfo struct {
+	PubKey          string `json:"pubkey"`
+	Endpoint        string `json:"endpoint"`
+	AllowedIPs      string `json:"allowed_ips"`
+	HandshakeAgeSec int64  `json:"handshake_age_sec"`
+	RxBytes         uint64 `json:"rx_bytes"`
+	TxBytes         uint64 `json:"tx_bytes"`
+	Keepalive       string `json:"keepalive"`
+}
+
+type WgInfo struct {
+	Iface      string       `json:"iface"`
+	PubKey     string       `json:"pubkey"`
+	ListenPort int          `json:"listen_port"`
+	Peers      []WgPeerInfo `json:"peers"`
+}
+
+func WgDumpAll(iface string) WgInfo {
+	if iface == "" {
+		iface = "wg0"
+	}
+	info := WgInfo{Iface: iface}
+	out, err := exec.Command("wg", "show", iface, "dump").Output()
+	if err != nil {
+		return info
+	}
+	now := time.Now().Unix()
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i, line := range lines {
+		if line == "" {
+			continue
+		}
+		cols := strings.Split(line, "\t")
+		if i == 0 && len(cols) >= 3 {
+			info.PubKey = cols[1]
+			info.ListenPort, _ = strconv.Atoi(cols[2])
+			continue
+		}
+		if len(cols) >= 8 {
+			p := WgPeerInfo{
+				PubKey:          cols[0],
+				Endpoint:        cols[2],
+				AllowedIPs:      cols[3],
+				HandshakeAgeSec: -1,
+				Keepalive:       cols[7],
+			}
+			if hs, err := strconv.ParseInt(cols[4], 10, 64); err == nil && hs > 0 {
+				p.HandshakeAgeSec = now - hs
+				if p.HandshakeAgeSec < 0 {
+					p.HandshakeAgeSec = 0
+				}
+			}
+			p.RxBytes, _ = strconv.ParseUint(cols[5], 10, 64)
+			p.TxBytes, _ = strconv.ParseUint(cols[6], 10, 64)
+			info.Peers = append(info.Peers, p)
+		}
+	}
+	return info
+}
+
 type PathController struct {
 	cfg   PathConfig
+	tr    *http.Transport
 	httpc *http.Client
 
 	mu                  sync.Mutex
@@ -66,6 +127,7 @@ type PathController struct {
 	lastSwitchAt        time.Time
 	lastSwitchReason    string
 	lastFailbackAttempt time.Time
+	failbackBackoff     time.Duration
 }
 
 func NewPathController(cfg PathConfig) *PathController {
@@ -73,13 +135,13 @@ func NewPathController(cfg PathConfig) *PathController {
 		cfg.Iface = "wg0"
 	}
 	if cfg.ProbeInterval <= 0 {
-		cfg.ProbeInterval = 500 * time.Millisecond
+		cfg.ProbeInterval = 150 * time.Millisecond
 	}
 	if cfg.ProbeTimeout <= 0 {
-		cfg.ProbeTimeout = 450 * time.Millisecond
+		cfg.ProbeTimeout = 100 * time.Millisecond
 	}
 	if cfg.FailoverThreshold <= 0 {
-		cfg.FailoverThreshold = 4
+		cfg.FailoverThreshold = 3
 	}
 	if cfg.FailbackInterval <= 0 {
 		cfg.FailbackInterval = 10 * time.Second
@@ -92,10 +154,12 @@ func NewPathController(cfg PathConfig) *PathController {
 		IdleConnTimeout:     30 * time.Second,
 	}
 	return &PathController{
-		cfg:   cfg,
-		httpc: &http.Client{Timeout: cfg.ProbeTimeout, Transport: tr},
-		mode:  "direct",
-		auto:  true,
+		cfg:             cfg,
+		tr:              tr,
+		httpc:           &http.Client{Timeout: cfg.ProbeTimeout, Transport: tr},
+		mode:            "direct",
+		auto:            true,
+		failbackBackoff: cfg.FailbackInterval,
 	}
 }
 
@@ -123,6 +187,71 @@ func (p *PathController) probeOnce(ctx context.Context) (float64, error) {
 	return float64(time.Since(t0).Microseconds()) / 1000.0, nil
 }
 
+// burstRoam drops stale pooled connections and fires a small burst of fresh HTTP probes
+// over wg0 immediately after an endpoint change so WireGuard emits packets on the new
+// endpoint and the responder roams within 1 RTT.
+func (p *PathController) burstRoam(ctx context.Context) (float64, error) {
+	p.tr.CloseIdleConnections()
+	var bestRTT float64
+	var lastErr error
+	ok := false
+	type res struct {
+		rtt float64
+		err error
+	}
+	ch := make(chan res, 3)
+	for i := 0; i < 3; i++ {
+		go func(delay time.Duration) {
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			// Use a fresh non-keepalive transport for the roam burst so every probe
+			// sends a TCP SYN over wg0 immediately.
+			c := &http.Client{
+				Timeout: p.cfg.ProbeTimeout,
+				Transport: &http.Transport{
+					DisableKeepAlives: true,
+				},
+			}
+			reqCtx, cancel := context.WithTimeout(ctx, p.cfg.ProbeTimeout)
+			defer cancel()
+			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, p.cfg.PeerSyncURL+"/ping", nil)
+			if err != nil {
+				ch <- res{err: err}
+				return
+			}
+			t0 := time.Now()
+			resp, err := c.Do(req)
+			if err != nil {
+				ch <- res{err: err}
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				ch <- res{err: fmt.Errorf("ping status %d", resp.StatusCode)}
+				return
+			}
+			ch <- res{rtt: float64(time.Since(t0).Microseconds()) / 1000.0}
+		}(time.Duration(i) * 8 * time.Millisecond)
+	}
+	for i := 0; i < 3; i++ {
+		r := <-ch
+		if r.err == nil {
+			if !ok || r.rtt < bestRTT {
+				bestRTT = r.rtt
+			}
+			ok = true
+		} else {
+			lastErr = r.err
+		}
+	}
+	if ok {
+		return bestRTT, nil
+	}
+	return 0, lastErr
+}
+
 func (p *PathController) setEndpoint(ep string) error {
 	cmd := exec.Command("wg", "set", p.cfg.Iface, "peer", p.cfg.PeerPubKey, "endpoint", ep)
 	out, err := cmd.CombinedOutput()
@@ -140,27 +269,15 @@ type wgPeerDump struct {
 }
 
 func (p *PathController) wgDumpPeer() wgPeerDump {
-	out, err := exec.Command("wg", "show", p.cfg.Iface, "dump").Output()
-	if err != nil {
-		return wgPeerDump{handshakeAgeSec: -1}
-	}
-	now := time.Now().Unix()
-	for _, line := range strings.Split(string(out), "\n") {
-		cols := strings.Split(line, "\t")
-		if len(cols) >= 7 && cols[0] == p.cfg.PeerPubKey {
-			d := wgPeerDump{
-				endpoint:        cols[2],
-				handshakeAgeSec: -1,
+	info := WgDumpAll(p.cfg.Iface)
+	for _, peer := range info.Peers {
+		if peer.PubKey == p.cfg.PeerPubKey {
+			return wgPeerDump{
+				endpoint:        peer.Endpoint,
+				handshakeAgeSec: peer.HandshakeAgeSec,
+				rxBytes:         peer.RxBytes,
+				txBytes:         peer.TxBytes,
 			}
-			if hs, err := strconv.ParseInt(cols[4], 10, 64); err == nil && hs > 0 {
-				d.handshakeAgeSec = now - hs
-				if d.handshakeAgeSec < 0 {
-					d.handshakeAgeSec = 0
-				}
-			}
-			d.rxBytes, _ = strconv.ParseUint(cols[5], 10, 64)
-			d.txBytes, _ = strconv.ParseUint(cols[6], 10, 64)
-			return d
 		}
 	}
 	return wgPeerDump{handshakeAgeSec: -1}
@@ -211,6 +328,7 @@ func (p *PathController) SwitchManual(ctx context.Context, mode string) (PathSta
 		p.mode = "direct"
 		p.auto = false
 		p.consecutiveFails = 0
+		p.failbackBackoff = p.cfg.FailbackInterval
 		p.lastSwitchAt = time.Now()
 		p.lastSwitchReason = "manual direct"
 		log.Printf("[path] manual switch -> direct (%s)", p.cfg.DirectEndpoint)
@@ -228,6 +346,7 @@ func (p *PathController) SwitchManual(ctx context.Context, mode string) (PathSta
 	case "auto":
 		p.auto = true
 		p.consecutiveFails = 0
+		p.failbackBackoff = p.cfg.FailbackInterval
 		p.lastFailbackAttempt = time.Now()
 		log.Printf("[path] automatic failover/failback re-enabled (mode=%s)", p.mode)
 	default:
@@ -236,9 +355,8 @@ func (p *PathController) SwitchManual(ctx context.Context, mode string) (PathSta
 	}
 	p.mu.Unlock()
 
-	// Fire a probe immediately so responder roams right away
 	if mode == "direct" || mode == "relay" {
-		_, _ = p.probeOnce(ctx)
+		_, _ = p.burstRoam(ctx)
 	}
 	return p.Status(), nil
 }
@@ -251,20 +369,26 @@ func (p *PathController) Run(ctx context.Context) {
 		p.cfg.Iface, p.cfg.DirectEndpoint, p.cfg.RelayEndpoint,
 		p.cfg.ProbeInterval, p.cfg.ProbeTimeout, p.cfg.FailoverThreshold, p.cfg.FailbackInterval)
 
-	ticker := time.NewTicker(p.cfg.ProbeInterval)
-	defer ticker.Stop()
+	timer := time.NewTimer(p.cfg.ProbeInterval)
+	defer timer.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			p.step(ctx)
+		case <-timer.C:
+			fastRetry := p.step(ctx)
+			nextWait := p.cfg.ProbeInterval
+			if fastRetry {
+				nextWait = 15 * time.Millisecond
+			}
+			timer.Reset(nextWait)
 		}
 	}
 }
 
-func (p *PathController) step(ctx context.Context) {
+// step runs one probe cycle and returns true if we saw a miss and should fast-reprobe.
+func (p *PathController) step(ctx context.Context) bool {
 	rtt, err := p.probeOnce(ctx)
 	now := time.Now()
 
@@ -278,69 +402,59 @@ func (p *PathController) step(ctx context.Context) {
 		} else {
 			p.relayRTTMs = rtt
 		}
-		needFailbackProbe := p.auto && p.mode == "relay" && now.Sub(p.lastFailbackAttempt) >= p.cfg.FailbackInterval
+		needFailbackProbe := p.auto && p.mode == "relay" && now.Sub(p.lastFailbackAttempt) >= p.failbackBackoff
 		if !needFailbackProbe {
 			p.mu.Unlock()
-			return
+			return false
 		}
-		// Attempt failback to direct
+		// Attempt failback to direct (requires 2 consecutive successes to prevent flapping)
 		p.lastFailbackAttempt = now
 		log.Printf("[path] probing direct endpoint %s for failback...", p.cfg.DirectEndpoint)
 		if setErr := p.setEndpoint(p.cfg.DirectEndpoint); setErr != nil {
 			log.Printf("[path] failback setEndpoint error: %v", setErr)
 			p.mu.Unlock()
-			return
+			return false
 		}
 		p.mu.Unlock()
 
-		// Test up to 2 probes on direct
+		p.tr.CloseIdleConnections()
 		var okRTT float64
-		directOK := false
+		okCount := 0
 		for i := 0; i < 2; i++ {
-			if r, perr := p.probeOnce(ctx); perr == nil {
-				okRTT = r
-				directOK = true
+			r, perr := p.probeOnce(ctx)
+			if perr != nil {
 				break
 			}
-			time.Sleep(100 * time.Millisecond)
+			okRTT = r
+			okCount++
 		}
 
 		p.mu.Lock()
-		if directOK {
-			// Verify kernel WG did not roam back to relay due to an in-flight packet from responder
-			if d := p.wgDumpPeer(); d.endpoint != p.cfg.DirectEndpoint {
-				_ = p.setEndpoint(p.cfg.DirectEndpoint)
-				_, _ = p.probeOnce(ctx)
-			}
-			if d := p.wgDumpPeer(); d.endpoint != p.cfg.DirectEndpoint {
-				// Still saw relay packet; do not claim failback yet
-				log.Printf("[path] failback probe replied via %s instead of direct %s; staying on relay", d.endpoint, p.cfg.DirectEndpoint)
-				_ = p.setEndpoint(p.cfg.RelayEndpoint)
-				p.mu.Unlock()
-				return
-			}
+		if okCount == 2 {
 			p.mode = "direct"
+			p.directRTTMs = okRTT
+			p.lastRTTMs = okRTT
 			p.failbackCount++
 			p.consecutiveFails = 0
-			p.lastRTTMs = okRTT
-			p.directRTTMs = okRTT
-			p.lastProbeOK = time.Now()
+			p.failbackBackoff = p.cfg.FailbackInterval
 			p.lastSwitchAt = time.Now()
 			p.lastSwitchReason = fmt.Sprintf("auto failback (rtt=%.2fms)", okRTT)
-			log.Printf("[path] FAILBACK succeeded -> direct %s (rtt=%.2fms)", p.cfg.DirectEndpoint, okRTT)
 			p.mu.Unlock()
-			return
+			log.Printf("[path] FAILBACK succeeded -> direct %s (rtt=%.2fms)", p.cfg.DirectEndpoint, okRTT)
+			return false
 		}
-		// Direct still unreachable: revert immediately to relay
-		if setErr := p.setEndpoint(p.cfg.RelayEndpoint); setErr != nil {
-			log.Printf("[path] revert to relay error: %v", setErr)
-		} else {
-			log.Printf("[path] direct %s still unreachable; staying on relay %s", p.cfg.DirectEndpoint, p.cfg.RelayEndpoint)
+		// Direct still down: revert immediately to relay, increase backoff (hysteresis), and roam back
+		_ = p.setEndpoint(p.cfg.RelayEndpoint)
+		p.failbackBackoff *= 2
+		if p.failbackBackoff > 30*time.Second {
+			p.failbackBackoff = 30 * time.Second
 		}
+		nextBackoff := p.failbackBackoff
 		p.mu.Unlock()
-		// Trigger responder roam back to relay immediately
-		_, _ = p.probeOnce(ctx)
-		return
+		_, _ = p.burstRoam(ctx)
+		log.Printf("[path] direct still unreachable (%d/2 probes); staying on relay %s (next probe in %s)",
+			okCount, p.cfg.RelayEndpoint, nextBackoff)
+		return false
 	}
 
 	// Probe failed
@@ -352,20 +466,21 @@ func (p *PathController) step(ctx context.Context) {
 		if setErr := p.setEndpoint(p.cfg.RelayEndpoint); setErr != nil {
 			log.Printf("[path] failover setEndpoint error: %v", setErr)
 			p.mu.Unlock()
-			return
+			return false
 		}
 		p.mode = "relay"
 		p.failoverCount++
 		p.consecutiveFails = 0
+		p.failbackBackoff = p.cfg.FailbackInterval
 		p.lastSwitchAt = time.Now()
 		p.lastFailbackAttempt = time.Now()
 		p.lastSwitchReason = fmt.Sprintf("auto failover (%d missed probes)", fails)
 		p.mu.Unlock()
 
-		// Fire an immediate probe over wg0 so WireGuard sends a packet through the relay
-		// and the responder roams to the relay immediately.
+		// Fire an immediate burst over wg0 so WireGuard transmits through the relay
+		// and the responder roams to the relay within 1 RTT.
 		t0 := time.Now()
-		if rttRelay, rerr := p.probeOnce(ctx); rerr == nil {
+		if rttRelay, rerr := p.burstRoam(ctx); rerr == nil {
 			p.mu.Lock()
 			p.lastRTTMs = rttRelay
 			p.relayRTTMs = rttRelay
@@ -374,11 +489,16 @@ func (p *PathController) step(ctx context.Context) {
 			log.Printf("[path] relay active %s (roam+rtt=%.2fms, total=%.2fms)",
 				p.cfg.RelayEndpoint, rttRelay, float64(time.Since(t0).Microseconds())/1000.0)
 		} else {
-			log.Printf("[path] immediate post-failover probe error (will retry next tick): %v", rerr)
+			log.Printf("[path] immediate post-failover roam burst error (will retry): %v", rerr)
 		}
-		return
+		return false
 	}
+	shouldFastRetry := p.auto && p.mode == "direct" && fails > 0 && fails < p.cfg.FailoverThreshold
 	p.mu.Unlock()
+	if shouldFastRetry {
+		p.tr.CloseIdleConnections()
+	}
+	return shouldFastRetry
 }
 
 func (p *PathController) RegisterRoutes(mux *http.ServeMux) {

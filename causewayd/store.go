@@ -203,3 +203,15 @@ func mapsEqual(a, b map[string]MachineRecord) bool {
 	}
 	return true
 }
+
+func (s *RecordStore) LocalRecords() []MachineRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return sortedRecords(s.local)
+}
+
+func (s *RecordStore) RemoteRecords() []MachineRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return sortedRecords(s.remote)
+}

@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-//go:embed ui/*
+//go:embed ui
 var uiFiles embed.FS
 
 type VMEntry struct {

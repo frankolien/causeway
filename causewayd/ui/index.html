@@ -1,284 +1,369 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Causeway — Cross-Cluster Virtax Control Plane</title>
-  <link rel="stylesheet" href="/style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Causeway — Cross-Cluster Control Plane</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none'%3E%3Crect x='1.5' y='3' width='4.5' height='12' rx='1' stroke='%23f4f4f5' stroke-width='1.6'/%3E%3Crect x='12' y='3' width='4.5' height='12' rx='1' stroke='%23f4f4f5' stroke-width='1.6'/%3E%3Cpath d='M6 9H12' stroke='%2322c55e' stroke-width='1.8'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var p = new URLSearchParams(location.search).get("theme");
+        var s = localStorage.getItem("causeway-theme");
+        var t = (p === "light" || p === "dark") ? p : s;
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <div class="app">
-    <header class="topbar">
+  <svg class="mark-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <!-- Country flags and provider marks. boxd: https://boxd.sh/favicon.svg. Google Cloud: Google Cloud logo (Wikimedia Commons). -->
+    <symbol id="mark-flag-a" viewBox="0 0 15 11">
+      <path d="M0 0h5v11H0z" fill="#1a1a1a"/><path d="M5 0h5v11H5z" fill="#FDDA24"/><path d="M10 0h5v11h-5z" fill="#EF3340"/>
+    </symbol>
+    <symbol id="mark-flag-fra" viewBox="0 0 15 11">
+      <path d="M0 0h15v3.7H0z" fill="#1a1a1a"/><path d="M0 3.666h15v3.7H0z" fill="#DD0000"/><path d="M0 7.333h15v3.667H0z" fill="#FFCE00"/>
+    </symbol>
+    <symbol id="mark-provider-a" viewBox="0 0 34 28"><path fill="#ea4335" d="M21.85,7.41l1,0,2.85-2.85.14-1.21A12.81,12.81,0,0,0,5,9.6a1.55,1.55,0,0,1,1-.06l5.7-.94s.29-.48.44-.45a7.11,7.11,0,0,1,9.73-.74Z"/><path fill="#4285f4" d="M29.76,9.6a12.84,12.84,0,0,0-3.87-6.24l-4,4A7.11,7.11,0,0,1,24.5,13v.71a3.56,3.56,0,1,1,0,7.12H17.38l-.71.72v4.27l.71.71H24.5A9.26,9.26,0,0,0,29.76,9.6Z"/><path fill="#34a853" d="M10.25,26.49h7.12v-5.7H10.25a3.54,3.54,0,0,1-1.47-.32l-1,.31L4.91,23.63l-.25,1A9.21,9.21,0,0,0,10.25,26.49Z"/><path fill="#fbbc05" d="M10.25,8A9.26,9.26,0,0,0,4.66,24.6l4.13-4.13a3.56,3.56,0,1,1,4.71-4.71l4.13-4.13A9.25,9.25,0,0,0,10.25,8Z"/></symbol>
+    <symbol id="mark-provider-fra" viewBox="0 0 28 28"><path fill="currentColor" d="M 2 0 L 26 0 A 2 2 0 0 1 28 2 L 28 26 A 2 2 0 0 1 26 28 L 7.6 28 A 2 2 0 0 1 5.6 26 L 5.6 24.4 A 2 2 0 0 0 3.6 22.4 L 2 22.4 A 2 2 0 0 1 0 20.4 L 0 2 A 2 2 0 0 1 2 0 Z"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="topbar-left">
       <div class="brand">
-        <svg class="brand-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <rect x="2" y="6" width="7" height="16" rx="2" stroke="#38bdf8" stroke-width="2"/>
-          <rect x="19" y="6" width="7" height="16" rx="2" stroke="#10b981" stroke-width="2"/>
-          <path d="M9 11H19M9 17H19" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"/>
-          <circle cx="14" cy="14" r="2.2" fill="#38bdf8"/>
+        <svg class="brand-mark" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+          <rect x="1.5" y="3" width="4.5" height="12" rx="1" stroke="currentColor" stroke-width="1.5"/>
+          <rect x="12" y="3" width="4.5" height="12" rx="1" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M6 9H12" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M6 6.25C7.6 6.25 8.2 7.2 9 7.2C9.8 7.2 10.4 6.25 12 6.25" stroke="currentColor" stroke-width="1.2" opacity="0.5"/>
         </svg>
-        <div class="brand-text">
-          <span class="brand-name">CAUSEWAY</span>
-          <span class="brand-sub">Cross-Cluster Virtax Networking · Live Control Plane</span>
-        </div>
+        <span class="brand-name">causeway</span>
       </div>
+      <span class="crumb-sep">/</span>
+      <span class="crumb-item mono" id="net-name">cw-link</span>
+      <span class="crumb-sep">/</span>
+      <span class="crumb-current">Overview</span>
+    </div>
 
-      <div class="topbar-pills">
-        <div class="pill pill-live" id="sse-pill">
-          <span class="dot dot-emerald pulse"></span>
-          <span id="sse-label">LIVE · SSE</span>
-        </div>
-        <div class="pill pill-path direct" id="path-pill">
-          <span class="dot" id="path-dot"></span>
-          <span id="path-pill-text">DIRECT · -- ms</span>
-        </div>
-        <div class="pill pill-iso" id="iso-pill">
-          <span class="pill-k">NFT BLOCKED</span>
-          <span class="pill-v mono" id="iso-pill-val">0 pkts</span>
-        </div>
-        <div class="pill pill-meta">
-          <span class="pill-k">NET</span>
-          <span class="pill-v mono" id="net-name">cw-link</span>
-          <span class="sep">·</span>
-          <span class="pill-k">NODE</span>
-          <span class="pill-v mono" id="served-by">--</span>
-        </div>
+    <div class="topbar-right">
+      <div class="top-stat" id="sse-stat">
+        <span class="dot dot-ok" id="sse-dot"></span>
+        <span id="sse-text">Live</span>
       </div>
-    </header>
+      <span class="top-div"></span>
+      <div class="top-stat" id="path-stat">
+        <span class="dot dot-ok" id="path-dot"></span>
+        <span id="path-mode-label">Direct</span>
+        <span class="mono muted" id="path-rtt-label">-- ms</span>
+      </div>
+      <span class="top-div"></span>
+      <div class="top-stat">
+        <span class="muted">Node</span>
+        <span class="mono" id="served-by">--</span>
+      </div>
+      <span class="top-div"></span>
+      <div class="theme-switch" id="theme-toggle" role="group" aria-label="Color theme">
+        <button type="button" data-set-theme="light" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.5 4.5M11.5 11.5L12.6 12.6M12.6 3.4L11.5 4.5M4.5 11.5L3.4 12.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>Light</span></button>
+        <button type="button" data-set-theme="dark" aria-pressed="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 9.8A5.8 5.8 0 0 1 6.2 2.5a5.8 5.8 0 1 0 7.3 7.3Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span>Dark</span></button>
+      </div>
+    </div>
+  </header>
 
-    <main class="stage">
-      <!-- Left Cluster Panel: GCP Belgium (Intel) -->
-      <section class="panel cluster-panel" id="panel-a">
-        <div class="panel-head">
-          <div>
-            <div class="cluster-title-row">
-              <span class="status-dot online" id="a-online-dot"></span>
-              <h2 id="a-label">GCP Belgium (Intel)</h2>
-              <span class="tag tag-cluster">cluster: a</span>
-            </div>
-            <div class="cluster-meta mono" id="a-meta">10.64.0.0/10 · wg0 169.254.200.1</div>
+  <main class="workspace">
+    <!-- BAND 1: TOPOLOGY + TELEMETRY -->
+    <section class="band-top">
+      <div class="panel topology-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Network Topology</h2>
+            <span class="panel-sub">Kernel WireGuard tunnel across clusters</span>
+            <span class="header-clusters"><span class="cluster-label"><svg class="mark mark-provider" viewBox="0 0 16 16" role="img" aria-label="Google Cloud"><title>Google Cloud</title><use href="#mark-provider-a" width="16" height="16"/></svg><span>GCP Belgium</span><svg class="mark mark-flag" viewBox="0 0 15 11" role="img" aria-label="Belgium"><title>Belgium</title><use href="#mark-flag-a"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg></span><span class="header-cluster-sep" aria-hidden="true">↔</span><span class="cluster-label"><svg class="mark mark-provider" viewBox="0 0 16 16" role="img" aria-label="boxd"><title>boxd</title><use href="#mark-provider-fra" width="16" height="16"/></svg><span>boxd Frankfurt</span><svg class="mark mark-flag" viewBox="0 0 15 11" role="img" aria-label="Germany"><title>Germany</title><use href="#mark-flag-fra"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg></span></span>
           </div>
-          <div class="vm-count mono" id="a-count">0 VMs</div>
+          <div class="panel-meta mono">
+            <span id="topo-mtu">MTU 1392</span>
+            <span class="meta-dot">·</span>
+            <span id="active-endpoint">--</span>
+          </div>
         </div>
 
-        <div class="vm-list" id="a-vms"></div>
+        <div class="topology-canvas">
+          <svg id="topo-svg" viewBox="-40 0 940 248" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Cross-cluster WireGuard topology">
+            <!-- Direct path -->
+            <line id="direct-base" x1="286" y1="82" x2="574" y2="82" class="path-base"/>
+            <line id="direct-flow" x1="286" y1="82" x2="574" y2="82" class="path-flow direct-active"/>
 
-        <div class="panel-foot">
-          <div class="nft-mini">
-            <span class="nft-mini-label">nft inet causeway</span>
-            <span class="mono" id="a-nft">out 0 · in 0 pkts</span>
-          </div>
-          <div class="wg-mini mono" id="a-wg-mini">wg0 :51820</div>
-        </div>
-      </section>
+            <!-- Relay paths -->
+            <path id="relay-base-l" d="M 154 136 C 154 198, 224 198, 303 198" class="path-base"/>
+            <path id="relay-base-r" d="M 706 136 C 706 198, 636 198, 557 198" class="path-base"/>
+            <path id="relay-flow-l" d="M 154 136 C 154 198, 224 198, 303 198" class="path-flow relay-idle"/>
+            <path id="relay-flow-r" d="M 706 136 C 706 198, 636 198, 557 198" class="path-flow relay-idle"/>
 
-      <!-- Center Stage: Tunnel SVG + Metrics + Move Pipeline -->
-      <section class="panel center-panel">
-        <div class="tunnel-wrap">
-          <div class="tunnel-head">
-            <span class="section-label">KERNEL WIREGUARD TUNNEL (MTU 1392)</span>
-            <span class="mono tunnel-ep" id="active-endpoint">--</span>
-          </div>
-
-          <svg id="tunnel-svg" viewBox="0 0 760 215" preserveAspectRatio="xMidYMid meet">
-            <defs>
-              <filter id="glow-emerald" filterUnits="userSpaceOnUse" x="0" y="0" width="760" height="215">
-                <feGaussianBlur stdDeviation="3.5" result="blur"/>
-                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-              </filter>
-              <filter id="glow-amber" filterUnits="userSpaceOnUse" x="0" y="0" width="760" height="215">
-                <feGaussianBlur stdDeviation="3.5" result="blur"/>
-                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-              </filter>
-            </defs>
-
-            <!-- Direct Path (top) -->
-            <path id="direct-bg" d="M 108 62 L 652 62" class="path-base"/>
-            <path id="direct-flow" d="M 108 62 L 652 62" class="path-flow direct-active"/>
-            <g id="direct-badge" transform="translate(380, 36)">
-              <rect x="-86" y="-13" width="172" height="24" rx="12" class="svg-pill-bg direct"/>
-              <text id="direct-badge-text" x="0" y="3" text-anchor="middle" class="svg-pill-text direct">DIRECT UDP · -- ms</text>
+            <!-- Direct path inline label -->
+            <g id="direct-label-group" transform="translate(430, 58)">
+              <rect x="-92" y="-12" width="184" height="24" rx="5" class="svg-label-bg" id="direct-label-bg"/>
+              <circle cx="-78" cy="0" r="3" class="node-dot ok" id="direct-label-dot"/>
+              <text x="6" y="3.5" text-anchor="middle" class="svg-label-text" id="direct-label-text">Direct UDP · -- ms</text>
             </g>
 
-            <!-- Relay Path (bottom legs) -->
-            <path id="relay-bg-l" d="M 108 78 Q 210 162 292 162" class="path-base"/>
-            <path id="relay-bg-r" d="M 468 162 Q 550 162 652 78" class="path-base"/>
-            <path id="relay-flow-l" d="M 108 78 Q 210 162 292 162" class="path-flow relay-idle"/>
-            <path id="relay-flow-r" d="M 468 162 Q 550 162 652 78" class="path-flow relay-idle"/>
-
-            <!-- Left Endpoint Node (Cluster A) -->
-            <g transform="translate(18, 34)">
-              <rect x="0" y="0" width="90" height="58" rx="10" class="svg-node node-a"/>
-              <text x="45" y="23" text-anchor="middle" class="svg-node-title">GCP · A</text>
-              <text x="45" y="40" text-anchor="middle" class="svg-node-sub mono">169.254.200.1</text>
-              <text x="45" y="52" text-anchor="middle" class="svg-node-tiny mono">UDP :51820</text>
+            <!-- Active Move Chip (cleanly centered between direct line and relay node) -->
+            <g id="move-chip" transform="translate(430, 122)" style="display:none">
+              <rect x="-114" y="-13" width="228" height="26" rx="5" class="svg-move-bg"/>
+              <circle cx="-100" cy="0" r="3" class="svg-move-dot"/>
+              <text x="4" y="4" text-anchor="middle" class="svg-move-text" id="move-chip-text">ledger.causeway · fra → a</text>
             </g>
 
-            <!-- Right Endpoint Node (Cluster FRA) -->
-            <g transform="translate(652, 34)">
-              <rect x="0" y="0" width="90" height="58" rx="10" class="svg-node node-fra"/>
-              <text x="45" y="23" text-anchor="middle" class="svg-node-title">boxd · FRA</text>
-              <text x="45" y="40" text-anchor="middle" class="svg-node-sub mono">169.254.200.2</text>
-              <text x="45" y="52" text-anchor="middle" class="svg-node-tiny mono">NAT · :51820</text>
+            <!-- Left Cluster Node (a) -->
+            <g class="cluster-node" id="node-a" transform="translate(-18, 26)">
+              <rect width="304" height="110" rx="8" class="node-card"/>
+              <circle cx="18" cy="23" r="3.5" class="node-dot ok" id="node-a-dot"/>
+              <svg class="mark mark-provider" data-topo-provider="a" x="28" y="14.5" width="15" height="15" viewBox="0 0 16 16" role="img" aria-label="Google Cloud"><use href="#mark-provider-a" width="16" height="16"/></svg>
+              <text x="48" y="27" class="node-title" id="node-a-title">GCP Belgium</text>
+              <svg class="mark mark-flag" data-topo-flag="a" x="150" y="17" width="15" height="11" viewBox="0 0 15 11" role="img" aria-label="Belgium"><use href="#mark-flag-a"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg>
+              <text x="288" y="27" text-anchor="end" class="node-code" id="node-a-code">A · INTEL</text>
+              <line x1="16" y1="41" x2="288" y2="41" class="node-divider"/>
+              <text x="16" y="60" class="node-kv-label">Subnet</text>
+              <text x="288" y="60" text-anchor="end" class="node-kv-val" id="node-a-subnet">10.64.0.0/10</text>
+              <text x="16" y="78" class="node-kv-label">WireGuard</text>
+              <text x="288" y="78" text-anchor="end" class="node-kv-val" id="node-a-wg">169.254.200.1 :51820</text>
+              <text x="16" y="96" class="node-kv-label">Machines</text>
+              <text x="288" y="96" text-anchor="end" class="node-kv-val" id="node-a-vms">--</text>
             </g>
 
-            <!-- Blind UDP Relay Node -->
-            <g id="relay-node" transform="translate(292, 132)" class="relay-node standby">
-              <rect x="0" y="0" width="176" height="60" rx="10" class="svg-relay-box"/>
-              <text x="88" y="21" text-anchor="middle" class="svg-relay-title">BLIND UDP RELAY</text>
-              <text id="relay-ep-text" x="88" y="38" text-anchor="middle" class="svg-relay-sub mono">34.14.84.190:51821</text>
-              <text id="relay-state-text" x="88" y="52" text-anchor="middle" class="svg-relay-tiny mono">STANDBY · ZERO KEYS</text>
+            <!-- Right Cluster Node (fra) -->
+            <g class="cluster-node" id="node-fra" transform="translate(574, 26)">
+              <rect width="304" height="110" rx="8" class="node-card"/>
+              <circle cx="18" cy="23" r="3.5" class="node-dot ok" id="node-fra-dot"/>
+              <svg class="mark mark-provider" data-topo-provider="fra" x="28" y="14.5" width="15" height="15" viewBox="0 0 16 16" role="img" aria-label="boxd"><use href="#mark-provider-fra" width="16" height="16"/></svg>
+              <text x="48" y="27" class="node-title" id="node-fra-title">boxd Frankfurt</text>
+              <svg class="mark mark-flag" data-topo-flag="fra" x="150" y="17" width="15" height="11" viewBox="0 0 15 11" role="img" aria-label="Germany"><use href="#mark-flag-fra"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg>
+              <text x="288" y="27" text-anchor="end" class="node-code" id="node-fra-code">FRA · AMD · NAT</text>
+              <line x1="16" y1="41" x2="288" y2="41" class="node-divider"/>
+              <text x="16" y="60" class="node-kv-label">Subnet</text>
+              <text x="288" y="60" text-anchor="end" class="node-kv-val" id="node-fra-subnet">172.20.0.0/14</text>
+              <text x="16" y="78" class="node-kv-label">WireGuard</text>
+              <text x="288" y="78" text-anchor="end" class="node-kv-val" id="node-fra-wg">169.254.200.2 :51820</text>
+              <text x="16" y="96" class="node-kv-label">Machines</text>
+              <text x="288" y="96" text-anchor="end" class="node-kv-val" id="node-fra-vms">--</text>
             </g>
 
-            <!-- Animated Moving VM Pill (shown during/after move) -->
-            <g id="move-pill" transform="translate(380, 96)" style="opacity:0; pointer-events:none;">
-              <rect x="-66" y="-15" width="132" height="30" rx="15" class="svg-move-pill"/>
-              <text id="move-pill-text" x="0" y="4" text-anchor="middle" class="svg-move-text mono">ledger.causeway</text>
+            <!-- Relay Node -->
+            <g class="relay-node" id="relay-node" transform="translate(303, 162)">
+              <rect width="254" height="68" rx="8" class="node-card relay-card"/>
+              <circle cx="18" cy="23" r="3.5" class="node-dot idle" id="relay-dot"/>
+              <text x="30" y="27" class="node-title">Blind UDP Relay</text>
+              <text x="238" y="27" text-anchor="end" class="node-code" id="relay-badge-text">STANDBY</text>
+              <text x="16" y="48" class="node-kv-val" id="relay-ep-text">34.14.84.190:51821</text>
+              <text x="238" y="48" text-anchor="end" class="node-kv-label" id="relay-state-text">Zero keys</text>
             </g>
           </svg>
         </div>
 
-        <!-- 4 Live Metric Cards -->
-        <div class="metrics-grid">
-          <div class="metric-card">
-            <div class="metric-label">TUNNEL RTT</div>
-            <div class="metric-value mono" id="m-rtt">-- ms</div>
-            <div class="metric-sub mono" id="m-rtt-sub">direct -- · relay --</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">THROUGHPUT (WG0)</div>
-            <div class="metric-value mono" id="m-rate">0.00 Mbps</div>
-            <div class="metric-sub mono" id="m-bytes">rx -- · tx --</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">WG HANDSHAKE</div>
-            <div class="metric-value mono" id="m-hs">--</div>
-            <div class="metric-sub mono" id="m-hs-sub">controller: fra (auto)</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">FAILOVERS / BACKS</div>
-            <div class="metric-value mono" id="m-fo">0 / 0</div>
-            <div class="metric-sub mono" id="m-fo-sub">no switches yet</div>
-          </div>
-        </div>
-
-        <!-- Cross-Cloud Stateful Move Pipeline -->
-        <div class="move-card" id="move-card">
-          <div class="move-head">
-            <div class="move-title-group">
-              <span class="section-label">CROSS-CLOUD STATEFUL MOVE</span>
-              <span class="move-vm-badge mono" id="move-vm-badge">IDLE</span>
-            </div>
-            <div class="move-stats mono" id="move-stats">Ready · causeway move &lt;vm&gt; --to &lt;cluster&gt;</div>
-          </div>
-
-          <div class="move-phases" id="move-phases">
-            <div class="phase-step" data-phase="point">
-              <div class="phase-bar"></div>
-              <div class="phase-name">1. POINT</div>
-              <div class="phase-ms mono" id="ph-point">--</div>
-            </div>
-            <div class="phase-step" data-phase="quiesce">
-              <div class="phase-bar"></div>
-              <div class="phase-name">2. QUIESCE</div>
-              <div class="phase-ms mono" id="ph-quiesce">--</div>
-            </div>
-            <div class="phase-step" data-phase="transfer">
-              <div class="phase-bar"></div>
-              <div class="phase-name">3. TRANSFER</div>
-              <div class="phase-ms mono" id="ph-transfer">--</div>
-            </div>
-            <div class="phase-step" data-phase="restore">
-              <div class="phase-bar"></div>
-              <div class="phase-name">4. RESTORE</div>
-              <div class="phase-ms mono" id="ph-restore">--</div>
-            </div>
-            <div class="phase-step" data-phase="cutover">
-              <div class="phase-bar"></div>
-              <div class="phase-name">5. CUTOVER</div>
-              <div class="phase-ms mono" id="ph-cutover">--</div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Right Cluster Panel: boxd Frankfurt (AMD) -->
-      <section class="panel cluster-panel" id="panel-fra">
-        <div class="panel-head">
-          <div>
-            <div class="cluster-title-row">
-              <span class="status-dot online" id="fra-online-dot"></span>
-              <h2 id="fra-label">boxd Frankfurt (AMD)</h2>
-              <span class="tag tag-cluster">cluster: fra</span>
-              <span class="tag tag-nat">NAT</span>
-            </div>
-            <div class="cluster-meta mono" id="fra-meta">172.20.0.0/14 · wg0 169.254.200.2</div>
-          </div>
-          <div class="vm-count mono" id="fra-count">0 VMs</div>
-        </div>
-
-        <div class="vm-list" id="fra-vms"></div>
-
-        <div class="panel-foot">
-          <div class="nft-mini">
-            <span class="nft-mini-label">nft inet causeway</span>
-            <span class="mono" id="fra-nft">out 0 · in 0 pkts</span>
-          </div>
-          <div class="wg-mini mono" id="fra-wg-mini">wg0 :51820</div>
-        </div>
-      </section>
-    </main>
-
-    <section class="bottom">
-      <!-- Live Event Stream -->
-      <div class="panel events-panel">
-        <div class="panel-subhead">
-          <span class="section-label">LIVE EVENT STREAM (MERGED OVER WG0)</span>
-          <span class="mono muted" id="event-count">0 events</span>
-        </div>
-        <div class="event-list" id="event-list">
-          <div class="event-empty muted">Listening for Cluster/Events, path transitions, and cross-cloud moves...</div>
+        <div class="panel-footer">
+          <div class="footer-kv"><span class="muted">Direct RTT</span><span class="mono" id="ft-direct-rtt">--</span></div>
+          <div class="footer-kv"><span class="muted">Relay RTT</span><span class="mono" id="ft-relay-rtt">--</span></div>
+          <div class="footer-kv"><span class="muted">Handshake</span><span class="mono" id="ft-hs">--</span></div>
+          <div class="footer-kv"><span class="muted">Controller</span><span class="mono" id="ft-ctrl">--</span></div>
+          <div class="footer-kv"><span class="muted">Roaming DNS</span><span class="mono">&lt;name&gt;.causeway · 1s TTL</span></div>
         </div>
       </div>
 
-      <!-- Isolation & Tunnel Detail Panel -->
-      <div class="panel iso-panel">
-        <div class="panel-subhead">
-          <span class="section-label">FAIL-CLOSED ISOLATION (NFTABLES)</span>
-          <span class="tag tag-ok" id="iso-status-tag">ENFORCED</span>
+      <!-- RIGHT COLUMN: 2x2 TELEMETRY & ISOLATION -->
+      <div class="kpi-grid">
+        <!-- RTT Card + Sparkline -->
+        <div class="panel kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">Tunnel RTT</span>
+            <span class="kpi-tag" id="kpi-rtt-mode">Direct</span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="m-rtt">--</span>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-sub mono" id="m-rtt-sub">direct -- · relay --</div>
+          <div class="spark-wrap">
+            <svg class="sparkline" id="spark-rtt" viewBox="0 0 260 52" preserveAspectRatio="none">
+              <path class="spark-area spark-area-ok" id="spark-rtt-area" d=""/>
+              <path class="spark-line spark-line-ok" id="spark-rtt-line" d=""/>
+              <circle class="spark-tip spark-tip-ok" id="spark-rtt-tip" cx="260" cy="26" r="2.5" style="display:none"/>
+            </svg>
+            <div class="spark-axis mono">
+              <span id="spark-rtt-min">--</span>
+              <span id="spark-rtt-max">--</span>
+            </div>
+          </div>
         </div>
-        <div class="iso-grid">
-          <div class="iso-stat">
-            <div class="iso-stat-label">TOTAL BLOCKED PACKETS</div>
-            <div class="iso-stat-val mono" id="iso-total-pkts">0</div>
-            <div class="iso-stat-sub mono" id="iso-total-bytes">0 B dropped</div>
+
+        <!-- Throughput Card + Sparkline -->
+        <div class="panel kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">Throughput</span>
+            <span class="kpi-tag mono">wg0</span>
           </div>
-          <div class="iso-stat">
-            <div class="iso-stat-label">OUTBOUND / INBOUND</div>
-            <div class="iso-stat-val mono" id="iso-split">0 / 0</div>
-            <div class="iso-stat-sub mono">unlinked VM drops</div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="m-tput">--</span>
+            <span class="kpi-unit">Mbps</span>
+          </div>
+          <div class="kpi-sub mono" id="m-bytes">rx -- · tx --</div>
+          <div class="spark-wrap">
+            <svg class="sparkline" id="spark-tput" viewBox="0 0 260 52" preserveAspectRatio="none">
+              <path class="spark-area spark-area-accent" id="spark-tput-area" d=""/>
+              <path class="spark-line spark-line-accent" id="spark-tput-line" d=""/>
+              <circle class="spark-tip spark-tip-accent" id="spark-tput-tip" cx="260" cy="48" r="2.5" style="display:none"/>
+            </svg>
+            <div class="spark-axis mono">
+              <span id="spark-tput-min">0.00 Mbps</span>
+              <span id="spark-tput-max">--</span>
+            </div>
           </div>
         </div>
-        <div class="iso-table mono">
-          <div class="iso-row">
-            <span class="muted">GCP Belgium (a)</span>
-            <span id="iso-a-detail">out 0 pkts (0 B) · in 0 pkts (0 B)</span>
+
+        <!-- Path Control / Failover Card -->
+        <div class="panel kpi-card kpi-compact">
+          <div class="kpi-head">
+            <span class="kpi-label">Path Control</span>
+            <span class="kpi-tag" id="m-auto-tag">Auto</span>
           </div>
-          <div class="iso-row">
-            <span class="muted">boxd Frankfurt (fra)</span>
-            <span id="iso-fra-detail">out 0 pkts (0 B) · in 0 pkts (0 B)</span>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="m-fo">0 / 0</span>
+            <span class="kpi-unit">failovers / backs</span>
           </div>
-          <div class="iso-row">
-            <span class="muted">Roaming DNS</span>
-            <span class="accent-cyan">&lt;name&gt;.causeway · TTL 1s</span>
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="muted">Last handshake</span>
+              <span class="mono" id="m-hs">--</span>
+            </div>
+            <div class="kv-row">
+              <span class="muted">Last switch</span>
+              <span class="mono truncate" id="m-fo-sub">direct stable</span>
+            </div>
           </div>
-          <div class="iso-row">
-            <span class="muted">Active Mode</span>
-            <span id="iso-mode-detail">direct (auto)</span>
+        </div>
+
+        <!-- Fail-Closed Isolation Card -->
+        <div class="panel kpi-card kpi-compact">
+          <div class="kpi-head">
+            <span class="kpi-label">Isolation (nftables)</span>
+            <span class="kpi-status ok"><span class="dot dot-ok"></span>Enforced</span>
+          </div>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="iso-total">0</span>
+            <span class="kpi-unit" id="iso-total-bytes">0 B dropped</span>
+          </div>
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="muted"><span class="cluster-label"><svg class="mark mark-provider" viewBox="0 0 16 16" role="img" aria-label="Google Cloud"><title>Google Cloud</title><use href="#mark-provider-a" width="16" height="16"/></svg><span>GCP Belgium (a)</span><svg class="mark mark-flag" viewBox="0 0 15 11" role="img" aria-label="Belgium"><title>Belgium</title><use href="#mark-flag-a"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg></span></span>
+              <span class="mono" id="iso-a-detail">out 0 · in 0</span>
+            </div>
+            <div class="kv-row">
+              <span class="muted"><span class="cluster-label"><svg class="mark mark-provider" viewBox="0 0 16 16" role="img" aria-label="boxd"><title>boxd</title><use href="#mark-provider-fra" width="16" height="16"/></svg><span>boxd Frankfurt (fra)</span><svg class="mark mark-flag" viewBox="0 0 15 11" role="img" aria-label="Germany"><title>Germany</title><use href="#mark-flag-fra"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg></span></span>
+              <span class="mono" id="iso-fra-detail">out 0 · in 0</span>
+            </div>
           </div>
         </div>
       </div>
     </section>
-  </div>
+
+    <!-- BAND 2: CROSS-CLOUD STATEFUL MOVE STEPPER -->
+    <section class="panel move-panel" id="move-panel">
+      <div class="move-header">
+        <div class="move-title-group">
+          <span class="panel-title">Cross-Cloud Stateful Move</span>
+          <span class="move-target mono" id="move-target-badge">Idle</span>
+        </div>
+        <div class="move-stats mono muted" id="move-stats">No active move — run causeway move &lt;vm&gt; --to &lt;cluster&gt;</div>
+      </div>
+      <div class="stepper" id="move-stepper">
+        <div class="step" data-phase="point">
+          <div class="step-bar"></div>
+          <div class="step-meta">
+            <span class="step-name">1. Point</span>
+            <span class="step-ms mono">--</span>
+          </div>
+        </div>
+        <div class="step" data-phase="quiesce">
+          <div class="step-bar"></div>
+          <div class="step-meta">
+            <span class="step-name">2. Quiesce</span>
+            <span class="step-ms mono">--</span>
+          </div>
+        </div>
+        <div class="step" data-phase="transfer">
+          <div class="step-bar"></div>
+          <div class="step-meta">
+            <span class="step-name">3. Transfer</span>
+            <span class="step-ms mono">--</span>
+          </div>
+        </div>
+        <div class="step" data-phase="restore">
+          <div class="step-bar"></div>
+          <div class="step-meta">
+            <span class="step-name">4. Restore</span>
+            <span class="step-ms mono">--</span>
+          </div>
+        </div>
+        <div class="step" data-phase="cutover">
+          <div class="step-bar"></div>
+          <div class="step-meta">
+            <span class="step-name">5. Cutover</span>
+            <span class="step-ms mono">--</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 3: MACHINES TABLE + LIVE EVENT TIMELINE -->
+    <section class="band-bottom">
+      <div class="panel machines-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Machines</h2>
+            <span class="count-badge mono" id="vm-total-count">0</span>
+            <span class="panel-sub" id="vm-linked-sub"></span>
+          </div>
+          <div class="segmented" id="cluster-filter" role="tablist" aria-label="Filter machines">
+            <button type="button" class="seg-btn active" data-filter="all">All</button>
+            <button type="button" class="seg-btn" data-filter="a"><span class="cluster-label"><svg class="mark mark-provider" viewBox="0 0 16 16" role="img" aria-label="Google Cloud"><title>Google Cloud</title><use href="#mark-provider-a" width="16" height="16"/></svg><span>GCP · a</span><svg class="mark mark-flag" viewBox="0 0 15 11" role="img" aria-label="Belgium"><title>Belgium</title><use href="#mark-flag-a"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg></span></button>
+            <button type="button" class="seg-btn" data-filter="fra"><span class="cluster-label"><svg class="mark mark-provider" viewBox="0 0 16 16" role="img" aria-label="boxd"><title>boxd</title><use href="#mark-provider-fra" width="16" height="16"/></svg><span>boxd · fra</span><svg class="mark mark-flag" viewBox="0 0 15 11" role="img" aria-label="Germany"><title>Germany</title><use href="#mark-flag-fra"/><rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/></svg></span></button>
+            <button type="button" class="seg-btn" data-filter="linked">Linked</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Machine</th>
+                <th>Status</th>
+                <th>Address</th>
+                <th>FQDN</th>
+                <th>Cluster</th>
+                <th class="col-right">Network</th>
+              </tr>
+            </thead>
+            <tbody id="machines-tbody">
+              <tr><td colspan="6" class="empty-cell">Waiting for cluster state…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel events-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Event Timeline</h2>
+            <span class="count-badge mono" id="event-count">0</span>
+          </div>
+          <span class="panel-sub">Merged over wg0</span>
+        </div>
+
+        <div class="event-list" id="event-list">
+          <div class="empty-cell">Listening for cluster events, path transitions, and moves…</div>
+        </div>
+      </div>
+    </section>
+  </main>
 
   <script src="/app.js"></script>
 </body>

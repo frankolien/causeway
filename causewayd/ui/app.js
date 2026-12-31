@@ -1,333 +1,587 @@
-(() => {
+(function () {
+  "use strict";
+
   const $ = (id) => document.getElementById(id);
 
-  function fmtBytes(b) {
-    if (!b || b < 0) return "0 B";
-    if (b >= 1073741824) return (b / 1073741824).toFixed(2) + " GiB";
-    if (b >= 1048576) return (b / 1048576).toFixed(1) + " MiB";
-    if (b >= 1024) return (b / 1024).toFixed(1) + " KiB";
-    return b + " B";
+  function saveTheme(theme) {
+    try { localStorage.setItem("causeway-theme", theme); } catch (_) {}
   }
 
-  function fmtAge(sec) {
-    if (sec === undefined || sec === null || sec < 0) return "never";
-    if (sec < 60) return sec + "s ago";
-    if (sec < 3600) return Math.floor(sec / 60) + "m" + String(sec % 60).padStart(2, "0") + "s";
-    return Math.floor(sec / 3600) + "h" + Math.floor((sec % 3600) / 60) + "m";
+  function initTheme() {
+    const params = new URLSearchParams(window.location.search);
+    const paramTheme = params.get("theme");
+    let saved = null;
+    try { saved = localStorage.getItem("causeway-theme"); } catch (_) {}
+    const explicit = paramTheme === "light" || paramTheme === "dark";
+    const theme = explicit ? paramTheme : (saved === "light" || saved === "dark" ? saved : "dark");
+    if (explicit) saveTheme(theme);
+    applyTheme(theme);
+
+    const btn = $("theme-toggle");
+    if (btn) {
+      btn.addEventListener("click", (e) => {
+        const option = e.target.closest("[data-set-theme]");
+        if (!option) return;
+        const next = option.getAttribute("data-set-theme");
+        saveTheme(next);
+        applyTheme(next);
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("theme")) {
+          url.searchParams.delete("theme");
+          window.history.replaceState(null, "", url);
+        }
+      });
+    }
+    window.addEventListener("storage", (e) => {
+      if (e.key === "causeway-theme" && (e.newValue === "light" || e.newValue === "dark")) applyTheme(e.newValue);
+    });
   }
 
-  function fmtMs(ms) {
-    if (!ms || ms <= 0) return "";
-    if (ms >= 1000) return (ms / 1000).toFixed(2) + " s";
-    if (ms >= 10) return ms.toFixed(1) + " ms";
-    return ms.toFixed(2) + " ms";
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    document.querySelectorAll("[data-set-theme]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-set-theme") === theme));
+    });
   }
 
-  function fmtTime(iso) {
-    if (!iso) return "--:--:--";
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return "--:--:--";
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    const ss = String(d.getSeconds()).padStart(2, "0");
-    const ms = String(d.getMilliseconds()).padStart(3, "0");
-    return hh + ":" + mm + ":" + ss + "." + ms;
+  const CLUSTER_INFO = {
+    a: { country: "Belgium", provider: "Google Cloud" },
+    fra: { country: "Germany", provider: "boxd" }
+  };
+
+  function clusterMark(kind, id) {
+    const info = CLUSTER_INFO[id];
+    if (!info) return "";
+    const flag = kind === "flag";
+    const label = flag ? info.country : info.provider;
+    return '<svg class="mark mark-' + kind + '" viewBox="' + (flag ? "0 0 15 11" : "0 0 16 16") +
+      '" role="img" aria-label="' + label + '"><title>' + label + '</title><use href="#mark-' + kind + '-' + id + '" ' +
+      (flag ? "" : 'width="16" height="16"') + '/></svg>'.replace("</svg>", (flag ? '<rect x=".35" y=".35" width="14.3" height="10.3" rx="1" class="flag-edge"/>' : "") + "</svg>");
   }
 
-  function esc(s) {
-    return String(s || "").replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[c]));
+  function clusterLabel(id, name) {
+    const label = String(name == null ? "" : name)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    if (!CLUSTER_INFO[id]) return label;
+    return '<span class="cluster-label">' + clusterMark("provider", id) + '<span>' + label + '</span>' + clusterMark("flag", id) + '</span>';
   }
 
-  function kindLabel(k) {
-    switch (k) {
-      case "vm_created": return "VM UP";
-      case "vm_removed": return "VM DEL";
-      case "vm_synced": return "VM SYNC";
-      case "failover": return "FAILOVER";
-      case "failback": return "FAILBACK";
-      case "path_manual": return "PATH";
-      case "move_phase": return "MOVE";
-      case "move_done": return "MOVED";
-      case "move_error": return "MOVE ERR";
-      case "isolation": return "BLOCKED";
-      default: return k.toUpperCase();
+  function positionTopologyFlags() {
+    for (const id of ["a", "fra"]) {
+      const title = $("node-" + id + "-title");
+      const flag = document.querySelector('[data-topo-flag="' + id + '"]');
+      if (title && flag) {
+        const x = Number(title.getAttribute("x")) + title.getComputedTextLength() + 6;
+        flag.setAttribute("x", x.toFixed(2));
+      }
     }
   }
 
-  function renderCluster(c, move) {
-    const prefix = c.cluster === "a" ? "a" : "fra";
-    const dot = $(prefix + "-online-dot");
-    if (dot) dot.className = "status-dot " + (c.online ? "online" : "offline");
+  let activeFilter = "all";
+  let lastState = null;
 
-    const label = $(prefix + "-label");
-    if (label && c.label) label.textContent = c.label;
+  function initFilters() {
+    const container = $("cluster-filter");
+    if (!container) return;
+    container.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      activeFilter = btn.getAttribute("data-filter") || "all";
+      container.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      if (lastState) renderMachinesTable(lastState.clusters || [], lastState.move);
+    });
+  }
 
-    const meta = $(prefix + "-meta");
-    if (meta) meta.textContent = (c.subnet || "") + " · wg0 " + (c.wg_ip || "");
+  const MAX_SAMPLES = 120;
+  const rttHistory = [];
+  const tputHistory = [];
 
-    const vms = c.machines || [];
-    const linkedCount = vms.filter((v) => v.linked).length;
-    const countEl = $(prefix + "-count");
-    if (countEl) countEl.textContent = linkedCount + " linked / " + vms.length + " VMs";
+  function pushSample(arr, val) {
+    if (typeof val !== "number" || !isFinite(val) || val < 0) return;
+    arr.push(val);
+    if (arr.length > MAX_SAMPLES) arr.shift();
+  }
 
-    const listEl = $(prefix + "-vms");
-    if (listEl) {
-      if (vms.length === 0) {
-        listEl.innerHTML = '<div class="muted" style="padding:12px 4px;font-size:12px;">No VMs running</div>';
+  function renderSparkline(opts) {
+    const line = $(opts.lineId);
+    const area = $(opts.areaId);
+    const tip = $(opts.tipId);
+    const data = opts.data;
+    if (!line || !area || data.length === 0) return;
+
+    const pts = data.length === 1 ? [data[0], data[0]] : data;
+    const W = 260, H = 52, padTop = 6, padBot = 4;
+    const rawMin = Math.min(...pts);
+    const rawMax = Math.max(...pts);
+
+    let min, max;
+    if (opts.anchorZero) {
+      min = 0;
+      max = Math.max(opts.minCeiling || 1.0, rawMax * 1.25);
+    } else {
+      min = rawMin;
+      max = rawMax;
+      if (max - min < 0.8) {
+        const mid = (max + min) / 2;
+        min = Math.max(0, mid - 0.5);
+        max = mid + 0.5;
       } else {
-        listEl.innerHTML = vms.map((v) => {
-          const isMoving = move && move.active && move.machine === v.name && move.from_cluster === c.cluster;
-          const cls = isMoving ? "moving" : (v.linked ? "linked" : "unlinked");
-          const badge = isMoving
-            ? '<span class="vm-badge moving">MOVING → ' + esc(move.to_cluster.toUpperCase()) + '</span>'
-            : (v.linked
-                ? '<span class="vm-badge linked">LINKED</span>'
-                : '<span class="vm-badge unlinked">UNLINKED</span>');
-          const fqdn = v.linked ? esc(v.fqdn || (v.name + "." + c.cluster + ".causeway")) : "isolated (non-cw-link)";
-          return (
-            '<div class="vm-card ' + cls + '">' +
-              '<div class="vm-row-1">' +
-                '<div class="vm-name-wrap">' +
-                  '<span class="vm-name mono">' + esc(v.name) + '</span>' +
-                '</div>' +
-                badge +
-              '</div>' +
-              '<div class="vm-row-2">' +
-                '<span class="vm-ip mono">' + esc(v.ip) + '</span>' +
-                '<span class="vm-fqdn mono">' + fqdn + '</span>' +
-              '</div>' +
-            '</div>'
-          );
-        }).join("");
+        const pad = (max - min) * 0.15;
+        min = Math.max(0, min - pad);
+        max = max + pad;
       }
     }
 
-    const nft = c.nft || {};
-    const nftEl = $(prefix + "-nft");
-    if (nftEl) {
-      nftEl.textContent = "out " + (nft.blocked_out_packets || 0) + " · in " + (nft.blocked_in_packets || 0) + " pkts";
+    const span = max - min || 1;
+    const coords = pts.map((v, i) => {
+      const x = (i / (pts.length - 1)) * (W - 4);
+      const y = H - padBot - ((v - min) / span) * (H - padTop - padBot);
+      return [x, y];
+    });
+
+    const dLine = coords.map((p, i) => (i === 0 ? "M" : "L") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    const last = coords[coords.length - 1];
+    const dArea = dLine + " L " + last[0].toFixed(1) + " " + H + " L 0 " + H + " Z";
+    line.setAttribute("d", dLine);
+    area.setAttribute("d", dArea);
+
+    if (tip) {
+      tip.setAttribute("cx", last[0].toFixed(1));
+      tip.setAttribute("cy", last[1].toFixed(1));
+      tip.style.display = "block";
     }
-    const wgMini = $(prefix + "-wg-mini");
-    if (wgMini && c.wireguard) {
-      wgMini.textContent = (c.wireguard.iface || "wg0") + " :" + (c.wireguard.listen_port || 51820);
+
+    if (opts.colorMode) {
+      line.setAttribute("class", "spark-line spark-line-" + opts.colorMode);
+      area.setAttribute("class", "spark-area spark-area-" + opts.colorMode);
+      if (tip) tip.setAttribute("class", "spark-tip spark-tip-" + opts.colorMode);
+    }
+
+    const minEl = $(opts.minId);
+    const maxEl = $(opts.maxId);
+    const d = opts.decimals != null ? opts.decimals : 1;
+    if (minEl) minEl.textContent = (opts.anchorZero ? "0.00 " : "min " + rawMin.toFixed(d) + " ") + opts.unit;
+    if (maxEl) maxEl.textContent = "peak " + rawMax.toFixed(d) + " " + opts.unit;
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtBytes(b) {
+    if (!b || b <= 0) return "0 B";
+    const u = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let i = 0, v = b;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + u[i];
+  }
+
+  function fmtAge(sec) {
+    if (sec == null || sec < 0) return "never";
+    if (sec < 60) return sec + "s ago";
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m + "m " + s + "s ago";
+  }
+
+  function fmtMs(ms) {
+    if (ms == null || ms <= 0) return "--";
+    if (ms >= 1000) return (ms / 1000).toFixed(2) + " s";
+    if (ms >= 100) return ms.toFixed(0) + " ms";
+    return ms.toFixed(1) + " ms";
+  }
+
+  function fmtRelTime(ts, unixMs) {
+    const t = unixMs && unixMs > 0 ? unixMs : (ts ? new Date(ts).getTime() : NaN);
+    if (!isFinite(t)) return "--";
+    const diff = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    if (diff < 2) return "just now";
+    if (diff < 60) return diff + "s ago";
+    const m = Math.floor(diff / 60);
+    if (m < 60) return m + "m ago";
+    const h = Math.floor(m / 60);
+    return h + "h ago";
+  }
+
+  function fmtExactTime(ts, unixMs) {
+    const d = unixMs && unixMs > 0 ? new Date(unixMs) : (ts ? new Date(ts) : null);
+    if (!d || !isFinite(d.getTime())) return ts || "";
+    const p = (n, w) => String(n).padStart(w || 2, "0");
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()) + "." + p(d.getMilliseconds(), 3);
+  }
+
+  function kindMeta(k) {
+    switch (k) {
+      case "vm_created":
+      case "vm_create":  return { label: "Created",  cls: "create", dot: "dot-ok" };
+      case "vm_removed":
+      case "vm_delete":  return { label: "Removed",  cls: "del",    dot: "dot-muted" };
+      case "vm_synced":
+      case "sync":       return { label: "Synced",   cls: "sync",   dot: "dot-muted" };
+      case "failover":   return { label: "Failover", cls: "warn",   dot: "dot-warn" };
+      case "failback":   return { label: "Failback", cls: "create", dot: "dot-ok" };
+      case "blocked":    return { label: "Blocked",  cls: "err",    dot: "dot-err" };
+      case "move_phase":
+      case "move":       return { label: "Move",     cls: "warn",   dot: "dot-warn" };
+      case "move_done":  return { label: "Moved",    cls: "create", dot: "dot-ok" };
+      default:           return { label: k || "Event", cls: "sync", dot: "dot-muted" };
+    }
+  }
+
+  function shortClusterName(c) {
+    if (c === "a") return "GCP · a";
+    if (c === "fra") return "boxd · fra";
+    return c || "--";
+  }
+
+  function renderClusterNodes(clusters) {
+    for (const c of clusters) {
+      const id = c.cluster === "a" ? "a" : "fra";
+      const dot = $("node-" + id + "-dot");
+      if (dot) dot.setAttribute("class", "node-dot " + (c.online ? "ok" : "offline"));
+
+      const title = $("node-" + id + "-title");
+      if (title && c.label) {
+        title.textContent = c.label.split(" (")[0];
+      }
+
+      const code = $("node-" + id + "-code");
+      if (code) {
+        const arch = (c.arch || "").toLowerCase().includes("amd") ? "AMD" : "INTEL";
+        code.textContent = c.cluster.toUpperCase() + " · " + arch + (c.behind_nat ? " · NAT" : "");
+      }
+
+      const subnet = $("node-" + id + "-subnet");
+      if (subnet) subnet.textContent = c.subnet || "--";
+
+      const wg = $("node-" + id + "-wg");
+      if (wg) {
+        const port = (c.wireguard && c.wireguard.listen_port) || 51820;
+        wg.textContent = (c.wg_ip || "--") + " :" + port;
+      }
+
+      const vms = c.machines || [];
+      const linked = vms.filter((v) => v.linked).length;
+      const vmEl = $("node-" + id + "-vms");
+      if (vmEl) vmEl.textContent = linked + " linked / " + vms.length + " total";
     }
   }
 
   function renderTunnel(t, move) {
     const isRelay = t.mode === "relay";
-    const rttText = t.rtt_ms > 0 ? t.rtt_ms.toFixed(2) + " ms" : "-- ms";
+    const rttVal = t.rtt_ms > 0 ? t.rtt_ms : 0;
+    const rttText = rttVal > 0 ? rttVal.toFixed(2) + " ms" : "-- ms";
 
-    // Top bar path pill
-    const pathPill = $("path-pill");
-    pathPill.className = "pill pill-path " + (isRelay ? "relay" : "direct");
-    $("path-pill-text").textContent = (isRelay ? "RELAY FAILOVER · " : "DIRECT · ") + rttText;
+    const pathDot = $("path-dot");
+    if (pathDot) pathDot.className = "dot " + (isRelay ? "dot-warn" : "dot-ok");
+    $("path-mode-label").textContent = isRelay ? "Relay Failover" : "Direct";
+    $("path-rtt-label").textContent = rttText;
 
-    $("active-endpoint").textContent = "active: " + (t.active_endpoint || "--");
+    $("topo-mtu").textContent = "MTU " + (t.mtu || 1392);
+    $("active-endpoint").textContent = t.active_endpoint || "--";
 
-    // SVG Direct vs Relay lines
     const directFlow = $("direct-flow");
     const relayFlowL = $("relay-flow-l");
     const relayFlowR = $("relay-flow-r");
     const relayNode = $("relay-node");
-    const directBg = document.querySelector("#direct-badge .svg-pill-bg");
-    const directTxt = $("direct-badge-text");
+    const relayDot = $("relay-dot");
+    const directBg = $("direct-label-bg");
+    const directDot = $("direct-label-dot");
+    const directTxt = $("direct-label-text");
 
     if (isRelay) {
       directFlow.setAttribute("class", "path-flow direct-down");
       relayFlowL.setAttribute("class", "path-flow relay-active");
       relayFlowR.setAttribute("class", "path-flow relay-active");
       relayNode.setAttribute("class", "relay-node active");
-      directBg.setAttribute("class", "svg-pill-bg down");
-      directTxt.setAttribute("class", "svg-pill-text down");
-      directTxt.textContent = "DIRECT PATH LOST";
-      $("relay-state-text").textContent = "ACTIVE · " + rttText + " · ZERO KEYS";
+      relayDot.setAttribute("class", "node-dot warn");
+      directBg.setAttribute("class", "svg-label-bg down");
+      directDot.setAttribute("class", "node-dot idle");
+      directTxt.setAttribute("class", "svg-label-text down");
+      directTxt.textContent = "Direct path unreachable";
+      $("relay-badge-text").textContent = "ACTIVE · " + (rttVal > 0 ? rttVal.toFixed(1) + " ms" : "--");
+      $("relay-state-text").textContent = "Zero keys";
     } else {
       directFlow.setAttribute("class", "path-flow direct-active");
       relayFlowL.setAttribute("class", "path-flow relay-idle");
       relayFlowR.setAttribute("class", "path-flow relay-idle");
-      relayNode.setAttribute("class", "relay-node standby");
-      directBg.setAttribute("class", "svg-pill-bg direct");
-      directTxt.setAttribute("class", "svg-pill-text direct");
-      directTxt.textContent = "DIRECT UDP · " + rttText;
-      $("relay-state-text").textContent = "STANDBY · ZERO KEYS";
+      relayNode.setAttribute("class", "relay-node");
+      relayDot.setAttribute("class", "node-dot idle");
+      directBg.setAttribute("class", "svg-label-bg");
+      directDot.setAttribute("class", "node-dot ok");
+      directTxt.setAttribute("class", "svg-label-text");
+      directTxt.textContent = "Direct UDP · " + rttText;
+      $("relay-badge-text").textContent = "STANDBY";
+      $("relay-state-text").textContent = "Zero keys";
     }
 
     if (t.relay_endpoint) {
       $("relay-ep-text").textContent = t.relay_endpoint;
     }
 
-    // Metrics cards
-    $("m-rtt").textContent = rttText;
-    const dRtt = t.direct_rtt_ms > 0 ? t.direct_rtt_ms.toFixed(1) + "ms" : "--";
-    const rRtt = t.relay_rtt_ms > 0 ? t.relay_rtt_ms.toFixed(1) + "ms" : "--";
+    const moveChip = $("move-chip");
+    if (move && move.active && move.machine) {
+      moveChip.style.display = "block";
+      const arrow = (move.from_cluster || "?").toLowerCase() + " → " + (move.to_cluster || "?").toLowerCase();
+      $("move-chip-text").textContent = move.machine + ".causeway · " + arrow;
+    } else {
+      moveChip.style.display = "none";
+    }
+
+    const dRtt = t.direct_rtt_ms > 0 ? t.direct_rtt_ms.toFixed(1) + " ms" : "--";
+    const rRtt = t.relay_rtt_ms > 0 ? t.relay_rtt_ms.toFixed(1) + " ms" : "--";
+    $("ft-direct-rtt").textContent = dRtt;
+    $("ft-relay-rtt").textContent = rRtt;
+    $("ft-hs").textContent = fmtAge(t.handshake_age_sec);
+    $("ft-ctrl").textContent = (t.controller || "fra") + (t.auto ? " (auto)" : " (manual)");
+
+    $("m-rtt").textContent = rttVal > 0 ? rttVal.toFixed(2) : "--";
     $("m-rtt-sub").textContent = "direct " + dRtt + " · relay " + rRtt;
+    const rttTag = $("kpi-rtt-mode");
+    rttTag.textContent = isRelay ? "Relay" : "Direct";
+    rttTag.className = "kpi-tag" + (isRelay ? " warn" : "");
 
     const totalMbps = (t.rx_mbps || 0) + (t.tx_mbps || 0);
-    $("m-rate").textContent = totalMbps >= 10
-      ? totalMbps.toFixed(1) + " Mbps"
-      : totalMbps.toFixed(2) + " Mbps";
+    $("m-tput").textContent = totalMbps.toFixed(2);
     $("m-bytes").textContent = "rx " + fmtBytes(t.rx_bytes) + " · tx " + fmtBytes(t.tx_bytes);
 
     $("m-hs").textContent = fmtAge(t.handshake_age_sec);
-    $("m-hs-sub").textContent = "ctrl: " + (t.controller || "fra") + (t.auto ? " (auto)" : " (manual)");
-
+    $("m-auto-tag").textContent = t.auto ? "Auto" : "Manual";
     $("m-fo").textContent = (t.failover_count || 0) + " / " + (t.failback_count || 0);
-    $("m-fo-sub").textContent = t.last_switch_reason || "direct stable";
+    const reasonEl = $("m-fo-sub");
+    reasonEl.textContent = t.last_switch_reason || "direct stable";
+    reasonEl.title = t.last_switch_reason || "direct stable";
 
-    // Moving VM pill animation on SVG
-    const pill = $("move-pill");
-    if (move && (move.active || (move.phase === "done" && Date.now() - (move.updated_unix_ms || 0) < 25000))) {
-      const order = { inspect: 0.08, point: 0.20, quiesce: 0.38, transfer: 0.62, restore: 0.82, cutover: 0.94, done: 1.0 };
-      const frac = order[move.phase] !== undefined ? order[move.phase] : 0.5;
-      const fromLeft = move.from_cluster === "a";
-      const x = fromLeft ? (145 + frac * 470) : (615 - frac * 470);
-      const y = isRelay ? 115 : 94;
-      pill.style.opacity = "1";
-      pill.style.transition = "transform 0.45s ease-out, opacity 0.3s";
-      pill.setAttribute("transform", "translate(" + x.toFixed(1) + ", " + y + ")");
-      $("move-pill-text").textContent = (move.machine || "vm") + ".causeway";
-    } else {
-      pill.style.opacity = "0";
-    }
-  }
-
-  function renderMove(move) {
-    const card = $("move-card");
-    const badge = $("move-vm-badge");
-    const stats = $("move-stats");
-    const phases = ["point", "quiesce", "transfer", "restore", "cutover"];
-
-    if (!move || !move.machine) {
-      card.className = "move-card";
-      badge.textContent = "IDLE";
-      stats.textContent = "Ready · causeway move <vm> --to <cluster>";
-      phases.forEach((p) => {
-        const el = document.querySelector('.phase-step[data-phase="' + p + '"]');
-        if (el) el.className = "phase-step";
-        const msEl = $("ph-" + p);
-        if (msEl) msEl.textContent = "--";
-      });
-      return;
-    }
-
-    const dir = (move.from_cluster || "?").toUpperCase() + " → " + (move.to_cluster || "?").toUpperCase();
-    card.className = "move-card " + (move.active ? "active" : (move.phase === "done" ? "done" : ""));
-    badge.textContent = move.machine + ".causeway (" + dir + ")";
-
-    if (move.active) {
-      stats.textContent = (move.phase || "").toUpperCase() + " · " + (move.message || "in progress...");
-    } else if (move.phase === "done") {
-      const dt = move.downtime_ms ? "downtime " + fmtMs(move.downtime_ms) : "done";
-      const hash = move.sha256 ? " · sha256 " + move.sha256.slice(0, 10) : "";
-      const ips = (move.source_ip && move.target_ip) ? " · " + move.source_ip + " → " + move.target_ip : "";
-      stats.textContent = dt + ips + hash;
-    } else if (move.error) {
-      stats.textContent = "ERROR: " + move.error;
-    }
-
-    const idxMap = { inspect: -1, point: 0, quiesce: 1, transfer: 2, restore: 3, cutover: 4, done: 5 };
-    const curIdx = idxMap[move.phase] !== undefined ? idxMap[move.phase] : -1;
-    const pms = move.phase_ms || {};
-
-    phases.forEach((p, idx) => {
-      const el = document.querySelector('.phase-step[data-phase="' + p + '"]');
-      if (!el) return;
-      if (move.phase === "done" || idx < curIdx) {
-        el.className = "phase-step done";
-      } else if (idx === curIdx && move.active) {
-        el.className = "phase-step active";
-      } else {
-        el.className = "phase-step";
-      }
-      const msEl = $("ph-" + p);
-      if (msEl) {
-        msEl.textContent = pms[p] ? fmtMs(pms[p]) : (idx === curIdx && move.active ? "..." : "--");
-      }
+    if (rttVal > 0) pushSample(rttHistory, rttVal);
+    pushSample(tputHistory, totalMbps);
+    renderSparkline({
+      lineId: "spark-rtt-line", areaId: "spark-rtt-area", tipId: "spark-rtt-tip",
+      minId: "spark-rtt-min", maxId: "spark-rtt-max",
+      data: rttHistory, unit: "ms", decimals: 1, anchorZero: false,
+      colorMode: isRelay ? "warn" : "ok"
+    });
+    renderSparkline({
+      lineId: "spark-tput-line", areaId: "spark-tput-area", tipId: "spark-tput-tip",
+      minId: "spark-tput-min", maxId: "spark-tput-max",
+      data: tputHistory, unit: "Mbps", decimals: 2, anchorZero: true, minCeiling: 1.0,
+      colorMode: "accent"
     });
   }
 
-  function renderEvents(events) {
-    const list = $("event-list");
-    $("event-count").textContent = (events ? events.length : 0) + " events";
-    if (!events || events.length === 0) {
-      list.innerHTML = '<div class="event-empty muted">Listening for Cluster/Events, path transitions, and cross-cloud moves...</div>';
-      return;
-    }
-    list.innerHTML = events.slice(0, 30).map((ev) => {
-      const dur = ev.duration_ms > 0 ? fmtMs(ev.duration_ms) : "";
-      const durCls = (ev.kind === "failover" || ev.kind === "move_done") ? "ev-dur warn" : "ev-dur";
-      return (
-        '<div class="event-row">' +
-          '<span class="ev-ts mono">' + fmtTime(ev.ts) + '</span>' +
-          '<span class="ev-cl mono">' + esc(ev.cluster || "-") + '</span>' +
-          '<span class="ev-kind ' + esc(ev.kind) + '">' + esc(kindLabel(ev.kind)) + '</span>' +
-          '<span class="ev-msg"><span class="ev-title">' + esc(ev.title) + '</span>' +
-            (ev.detail ? '<span class="ev-detail mono">' + esc(ev.detail) + '</span>' : '') +
-          '</span>' +
-          '<span class="' + durCls + ' mono">' + esc(dur) + '</span>' +
-        '</div>'
-      );
-    }).join("");
-  }
-
-  function renderIsolation(iso, clusters, tunnel) {
-    const total = iso.total_blocked_packets || 0;
-    const pill = $("iso-pill");
-    pill.className = "pill pill-iso" + (total > 0 ? " has-drops" : "");
-    $("iso-pill-val").textContent = total + " pkts";
-
-    const totalEl = $("iso-total-pkts");
-    totalEl.textContent = String(total);
-    totalEl.className = "iso-stat-val mono" + (total > 0 ? " rose" : "");
+  function renderIsolation(iso, clusters) {
+    $("iso-total").textContent = String(iso.total_blocked_packets || 0);
     $("iso-total-bytes").textContent = fmtBytes(iso.total_blocked_bytes || 0) + " dropped";
-    $("iso-split").textContent = (iso.blocked_out_packets || 0) + " / " + (iso.blocked_in_packets || 0);
 
     for (const c of (clusters || [])) {
       const n = c.nft || {};
       const el = $("iso-" + c.cluster + "-detail");
       if (el) {
-        el.textContent = "out " + (n.blocked_out_packets || 0) + " pkts (" + fmtBytes(n.blocked_out_bytes || 0) + ") · in " +
-          (n.blocked_in_packets || 0) + " pkts (" + fmtBytes(n.blocked_in_bytes || 0) + ")";
+        el.textContent = "out " + (n.blocked_out_packets || 0) + " · in " + (n.blocked_in_packets || 0);
       }
     }
-    $("iso-mode-detail").textContent = (tunnel.mode || "direct") + (tunnel.auto ? " (auto)" : " (manual)");
+  }
+
+  function renderMove(move) {
+    const panel = $("move-panel");
+    const badge = $("move-target-badge");
+    const stats = $("move-stats");
+    const phases = ["point", "quiesce", "transfer", "restore", "cutover"];
+
+    if (!move || !move.machine) {
+      panel.className = "panel move-panel";
+      badge.textContent = "Idle";
+      badge.removeAttribute("data-html");
+      stats.textContent = "No active move — run causeway move <vm> --to <cluster>";
+      for (const p of phases) {
+        const el = document.querySelector('.step[data-phase="' + p + '"]');
+        if (el) {
+          el.className = "step";
+          el.querySelector(".step-ms").textContent = "--";
+        }
+      }
+      return;
+    }
+
+    const dir = (move.from_cluster || "?").toLowerCase() + " → " + (move.to_cluster || "?").toLowerCase();
+    panel.className = "panel move-panel" + (move.active ? " active" : (move.phase === "done" ? " done" : ""));
+    const from = (move.from_cluster || "?").toLowerCase();
+    const to = (move.to_cluster || "?").toLowerCase();
+    const badgeHtml = '<span>' + esc(move.machine) + '.causeway</span><span class="move-sep">·</span>' +
+      clusterLabel(from, from) + '<span class="move-sep">→</span>' + clusterLabel(to, to);
+    if (badge.getAttribute("data-html") !== badgeHtml) {
+      badge.innerHTML = badgeHtml;
+      badge.setAttribute("data-html", badgeHtml);
+    }
+
+    if (move.active) {
+      stats.textContent = (move.phase || "").toUpperCase() + " — " + (move.message || "in progress…");
+    } else if (move.phase === "done") {
+      const parts = [];
+      if (move.downtime_ms) parts.push("downtime " + fmtMs(move.downtime_ms));
+      if (move.source_ip && move.target_ip) parts.push(move.source_ip + " → " + move.target_ip);
+      if (move.sha256) parts.push("sha256 " + move.sha256.slice(0, 10));
+      stats.textContent = parts.join(" · ") || "Complete";
+    } else if (move.error) {
+      stats.textContent = "Error: " + move.error;
+    }
+
+    const idxMap = { inspect: 0, point: 0, quiesce: 1, transfer: 2, restore: 3, cutover: 4, done: 5 };
+    const curIdx = idxMap[move.phase] !== undefined ? idxMap[move.phase] : -1;
+    const pms = move.phase_ms || {};
+
+    phases.forEach((p, idx) => {
+      const el = document.querySelector('.step[data-phase="' + p + '"]');
+      if (!el) return;
+      let cls = "step";
+      if (move.phase === "done" || idx < curIdx) cls += " done";
+      else if (idx === curIdx && move.active) cls += " active";
+      el.className = cls;
+      el.querySelector(".step-ms").textContent = pms[p] ? fmtMs(pms[p]) : (idx === curIdx && move.active ? "…" : "--");
+    });
+  }
+
+  function renderMachinesTable(clusters, move) {
+    const tbody = $("machines-tbody");
+    const rows = [];
+
+    for (const c of clusters) {
+      for (const v of (c.machines || [])) {
+        rows.push({
+          ...v,
+          cluster: c.cluster,
+          clusterLabel: shortClusterName(c.cluster),
+        });
+      }
+    }
+
+    rows.sort((x, y) => {
+      if (x.linked !== y.linked) return x.linked ? -1 : 1;
+      if (x.cluster !== y.cluster) return x.cluster.localeCompare(y.cluster);
+      return (x.name || "").localeCompare(y.name || "");
+    });
+
+    const linkedCount = rows.filter((r) => r.linked).length;
+    $("vm-total-count").textContent = String(rows.length);
+    const sub = $("vm-linked-sub");
+    if (sub) sub.textContent = linkedCount + " linked · " + (rows.length - linkedCount) + " isolated";
+
+    const filtered = rows.filter((r) => {
+      if (activeFilter === "a") return r.cluster === "a";
+      if (activeFilter === "fra") return r.cluster === "fra";
+      if (activeFilter === "linked") return !!r.linked;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No machines match this filter</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map((v) => {
+      const isMoving = move && move.active && move.machine === v.name && move.from_cluster === v.cluster;
+      const phaseLower = (v.phase || "running").toLowerCase();
+      let statusHtml;
+      if (isMoving) {
+        statusHtml = '<span class="status-chip moving"><span class="dot dot-warn"></span>Moving → ' + esc((move.to_cluster || "").toLowerCase()) + '</span>';
+      } else if (phaseLower === "running" || phaseLower === "started" || phaseLower === "") {
+        statusHtml = '<span class="status-chip running"><span class="dot dot-ok"></span>Running</span>';
+      } else {
+        statusHtml = '<span class="status-chip other"><span class="dot dot-muted"></span>' + esc(v.phase) + '</span>';
+      }
+
+      const fqdn = v.linked
+        ? '<span class="mono">' + esc(v.fqdn || (v.name + "." + v.cluster + ".causeway")) + '</span>'
+        : '<span class="muted">—</span>';
+
+      const linkTag = v.linked
+        ? '<span class="link-tag">Linked</span>'
+        : '<span class="link-tag isolated">Isolated</span>';
+
+      const shortId = v.id ? '<span class="vm-id mono">' + esc(v.id.slice(0, 14)) + '</span>' : "";
+
+      return (
+        '<tr class="' + (isMoving ? "row-moving" : "") + '">' +
+          '<td><span class="vm-name">' + esc(v.name || v.id) + '</span>' + shortId + '</td>' +
+          '<td>' + statusHtml + '</td>' +
+          '<td class="mono">' + esc(v.ip || "—") + '</td>' +
+          '<td>' + fqdn + '</td>' +
+          '<td class="cluster-cell">' + clusterLabel(v.cluster, v.clusterLabel) + '</td>' +
+          '<td class="col-right">' + linkTag + '</td>' +
+        '</tr>'
+      );
+    }).join("");
+  }
+
+  function renderEvents(events) {
+    const list = $("event-list");
+    $("event-count").textContent = String(events ? events.length : 0);
+
+    if (!events || events.length === 0) {
+      list.innerHTML = '<div class="empty-cell">Listening for cluster events, path transitions, and moves…</div>';
+      return;
+    }
+
+    list.innerHTML = events.slice(0, 35).map((ev) => {
+      const km = kindMeta(ev.kind);
+      const dur = ev.duration_ms && ev.duration_ms > 0 ? fmtMs(ev.duration_ms) : "";
+      const titleText = ev.title || ev.message || "";
+      const detailHtml = ev.detail ? '<span class="ev-detail">' + esc(ev.detail) + '</span>' : "";
+      const exact = fmtExactTime(ev.ts, ev.unix_ms);
+      const rel = fmtRelTime(ev.ts, ev.unix_ms);
+      return (
+        '<div class="event-row">' +
+          '<span class="ev-time mono" title="' + esc(exact) + '">' + esc(rel) + '</span>' +
+          '<span class="ev-cluster mono">' + esc(ev.cluster || "--") + '</span>' +
+          '<span class="ev-kind ' + km.cls + '"><span class="dot ' + km.dot + '"></span>' + esc(km.label) + '</span>' +
+          '<span class="ev-msg" title="' + esc(titleText + (ev.detail ? " — " + ev.detail : "")) + '">' + esc(titleText) + detailHtml + '</span>' +
+          '<span class="ev-dur mono">' + esc(dur) + '</span>' +
+        '</div>'
+      );
+    }).join("");
   }
 
   function applyState(st) {
     if (!st) return;
+    lastState = st;
     $("net-name").textContent = st.network || "cw-link";
     $("served-by").textContent = st.served_by || "--";
-
-    for (const c of (st.clusters || [])) {
-      renderCluster(c, st.move);
-    }
+    renderClusterNodes(st.clusters || []);
+    positionTopologyFlags();
     renderTunnel(st.tunnel || {}, st.move);
+    renderIsolation(st.isolation || {}, st.clusters || []);
     renderMove(st.move);
+    renderMachinesTable(st.clusters || [], st.move);
     renderEvents(st.events || []);
-    renderIsolation(st.isolation || {}, st.clusters || [], st.tunnel || {});
   }
 
-  function connectSSE() {
+  function setSSEStatus(ok, text) {
+    $("sse-dot").className = "dot " + (ok ? "dot-ok" : "dot-warn");
+    $("sse-text").textContent = text;
+  }
+
+  function connect() {
+    fetch("/api/state")
+      .then((r) => r.json())
+      .then(applyState)
+      .catch(() => {});
+
     const es = new EventSource("/api/events");
-    es.onopen = () => {
-      $("sse-label").textContent = "LIVE · SSE";
-    };
+    es.onopen = () => setSSEStatus(true, "Live");
     es.addEventListener("state", (e) => {
-      try {
-        applyState(JSON.parse(e.data));
-      } catch (_) {}
+      try { applyState(JSON.parse(e.data)); } catch (_) {}
     });
-    es.onerror = () => {
-      $("sse-label").textContent = "RECONNECTING...";
-    };
+    es.onerror = () => setSSEStatus(false, "Reconnecting");
   }
 
-  // Fetch initial snapshot immediately, then attach SSE
-  fetch("/api/state")
-    .then((r) => r.json())
-    .then(applyState)
-    .catch(() => {});
-  connectSSE();
+  initTheme();
+  initFilters();
+  positionTopologyFlags();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(positionTopologyFlags);
+  connect();
 })();

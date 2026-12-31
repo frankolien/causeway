@@ -83,6 +83,9 @@ func main() {
 		case "up":
 			runUpCLI(os.Args[2:])
 			return
+		case "move":
+			runMoveCLI(os.Args[2:])
+			return
 		}
 	}
 
@@ -190,10 +193,25 @@ func main() {
 		log.Fatalf("initial Machine/List failed: %v", err)
 	}
 
-	// Start HTTP peer sync server on wg0
+	moveMgr := NewMoveManager(MoveConfig{
+		Cluster:     *cluster,
+		PeerCluster: *peerCluster,
+		APIAddr:     *apiAddr,
+		APIKey:      apiKey,
+		LinkedNetID: linkedNetID,
+		PeerURL:     *peerSync,
+		Store:       store,
+		Syncer:      syncer,
+		FullResync:  fullResync,
+	})
+
+	// Start HTTP peer sync & move server on wg0
+	peerMux := http.NewServeMux()
+	peerMux.Handle("/", syncer.Handler())
+	moveMgr.RegisterPeerRoutes(peerMux)
 	httpSrv := &http.Server{
 		Addr:    *syncListen,
-		Handler: syncer.Handler(),
+		Handler: peerMux,
 	}
 	go func() {
 		log.Printf("sync HTTP listening on %s", *syncListen)
@@ -208,6 +226,7 @@ func main() {
 	if *controlListen != "" {
 		ctrlMux := http.NewServeMux()
 		pathCtrl.RegisterRoutes(ctrlMux)
+		moveMgr.RegisterControlRoutes(ctrlMux)
 		ctrlMux.Handle("/healthz", syncer.Handler())
 		ctrlMux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 			ps := pathCtrl.Status()

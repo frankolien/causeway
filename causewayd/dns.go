@@ -81,7 +81,7 @@ func (d *DNSServer) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 			resp.RecursionAvailable = true
 
 			parts := strings.Split(qname, ".")
-			// Expected: <name>.<cluster>.causeway
+			// 3-label: <name>.<cluster>.causeway (TTL 5s)
 			if len(parts) == 3 && parts[2] == "causeway" {
 				if ip, ok := d.store.Lookup(parts[1], parts[0]); ok {
 					if q.Qtype == dns.TypeA || q.Qtype == dns.TypeANY {
@@ -97,7 +97,26 @@ func (d *DNSServer) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 							})
 						}
 					}
-					// For AAAA or other types on an existing name, return NOERROR empty answer
+					_ = w.WriteMsg(resp)
+					return
+				}
+			}
+			// 2-label roaming name: <name>.causeway (TTL 1s, follows VM across clouds)
+			if len(parts) == 2 && parts[1] == "causeway" {
+				if ip, _, ok := d.store.LookupRoaming(parts[0]); ok {
+					if q.Qtype == dns.TypeA || q.Qtype == dns.TypeANY {
+						if parsed := net.ParseIP(ip).To4(); parsed != nil {
+							resp.Answer = append(resp.Answer, &dns.A{
+								Hdr: dns.RR_Header{
+									Name:   q.Name,
+									Rrtype: dns.TypeA,
+									Class:  dns.ClassINET,
+									Ttl:    1,
+								},
+								A: parsed,
+							})
+						}
+					}
 					_ = w.WriteMsg(resp)
 					return
 				}

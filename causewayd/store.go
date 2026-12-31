@@ -215,3 +215,22 @@ func (s *RecordStore) RemoteRecords() []MachineRecord {
 	defer s.mu.RUnlock()
 	return sortedRecords(s.remote)
 }
+
+// LookupRoaming resolves a cluster-independent <name>.causeway record.
+// Prefers local if present on both clusters, otherwise returns whichever cluster hosts the VM.
+func (s *RecordStore) LookupRoaming(name string) (string, string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	name = strings.ToLower(name)
+	for _, r := range s.local {
+		if strings.ToLower(r.Name) == name {
+			return r.IP, s.localCluster, true
+		}
+	}
+	for _, r := range s.remote {
+		if strings.ToLower(r.Name) == name {
+			return r.IP, s.peerCluster, true
+		}
+	}
+	return "", "", false
+}

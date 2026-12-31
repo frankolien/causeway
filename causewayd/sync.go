@@ -16,15 +16,17 @@ type SyncServer struct {
 	store   *RecordStore
 	peerURL string
 	nftSync bool
+	hub     *EventHub
 	httpc   *http.Client
 	pushCh  chan struct{}
 }
 
-func NewSyncServer(store *RecordStore, peerURL string, nftSync bool) *SyncServer {
+func NewSyncServer(store *RecordStore, peerURL string, nftSync bool, hub *EventHub) *SyncServer {
 	return &SyncServer{
 		store:   store,
 		peerURL: strings.TrimRight(peerURL, "/"),
 		nftSync: nftSync,
+		hub:     hub,
 		httpc:   &http.Client{Timeout: 4 * time.Second},
 		pushCh:  make(chan struct{}, 1),
 	}
@@ -63,6 +65,22 @@ func (s *SyncServer) Handler() http.Handler {
 			if s.nftSync {
 				syncNftSet("linked_remote", s.store.RemoteIPs())
 			}
+			var propMs float64
+			if tSent, err := time.Parse(time.RFC3339Nano, snap.UpdatedAt); err == nil {
+				d := float64(time.Since(tSent).Microseconds()) / 1000.0
+				if d > 0 && d < 5000 {
+					propMs = d
+				}
+			}
+			if s.hub != nil {
+				s.hub.PublishLocal(
+					"vm_synced",
+					fmt.Sprintf("synced %d VM(s) from %s", len(snap.Records), snap.Cluster),
+					fmt.Sprintf("DNS + nft @linked_remote updated (v%d)", snap.Version),
+					propMs,
+					map[string]any{"peer": snap.Cluster, "count": len(snap.Records), "version": snap.Version},
+				)
+			}
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
@@ -97,6 +115,7 @@ func (s *SyncServer) pushOnce(ctx context.Context) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	t0 := time.Now()
 	resp, err := s.httpc.Do(req)
 	if err != nil {
 		return err
@@ -104,6 +123,11 @@ func (s *SyncServer) pushOnce(ctx context.Context) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("peer push status %d", resp.StatusCode)
+	}
+	propMs := float64(time.Since(t0).Microseconds()) / 1000.0
+	if s.hub != nil && snap.Version > 0 {
+		s.hub.NotifyStateChange()
+		_ = propMs
 	}
 	return nil
 }

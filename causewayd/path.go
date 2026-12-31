@@ -24,6 +24,7 @@ type PathConfig struct {
 	ProbeTimeout      time.Duration
 	FailoverThreshold int
 	FailbackInterval  time.Duration
+	Hub               *EventHub
 }
 
 type PathStatus struct {
@@ -121,6 +122,7 @@ type PathController struct {
 	directRTTMs         float64
 	relayRTTMs          float64
 	consecutiveFails    int
+	firstFailAt         time.Time
 	failoverCount       int
 	failbackCount       int
 	lastProbeOK         time.Time
@@ -332,6 +334,9 @@ func (p *PathController) SwitchManual(ctx context.Context, mode string) (PathSta
 		p.lastSwitchAt = time.Now()
 		p.lastSwitchReason = "manual direct"
 		log.Printf("[path] manual switch -> direct (%s)", p.cfg.DirectEndpoint)
+		if p.cfg.Hub != nil {
+			p.cfg.Hub.PublishLocal("path_manual", "manual switch -> direct", p.cfg.DirectEndpoint, 0, map[string]any{"mode": "direct", "endpoint": p.cfg.DirectEndpoint})
+		}
 	case "relay":
 		if err := p.setEndpoint(p.cfg.RelayEndpoint); err != nil {
 			p.mu.Unlock()
@@ -343,6 +348,9 @@ func (p *PathController) SwitchManual(ctx context.Context, mode string) (PathSta
 		p.lastSwitchAt = time.Now()
 		p.lastSwitchReason = "manual relay"
 		log.Printf("[path] manual switch -> relay (%s)", p.cfg.RelayEndpoint)
+		if p.cfg.Hub != nil {
+			p.cfg.Hub.PublishLocal("path_manual", "manual switch -> relay", p.cfg.RelayEndpoint, 0, map[string]any{"mode": "relay", "endpoint": p.cfg.RelayEndpoint})
+		}
 	case "auto":
 		p.auto = true
 		p.consecutiveFails = 0
@@ -368,6 +376,11 @@ func (p *PathController) Run(ctx context.Context) {
 	log.Printf("[path] controller active: iface=%s direct=%s relay=%s probe=%s/%s failover=%d failback=%s",
 		p.cfg.Iface, p.cfg.DirectEndpoint, p.cfg.RelayEndpoint,
 		p.cfg.ProbeInterval, p.cfg.ProbeTimeout, p.cfg.FailoverThreshold, p.cfg.FailbackInterval)
+	if dump := p.wgDumpPeer(); dump.endpoint != "" && dump.endpoint != p.cfg.DirectEndpoint {
+		if err := p.setEndpoint(p.cfg.DirectEndpoint); err == nil {
+			_, _ = p.burstRoam(ctx)
+		}
+	}
 
 	timer := time.NewTimer(p.cfg.ProbeInterval)
 	defer timer.Stop()
@@ -395,6 +408,7 @@ func (p *PathController) step(ctx context.Context) bool {
 	p.mu.Lock()
 	if err == nil {
 		p.consecutiveFails = 0
+		p.firstFailAt = time.Time{}
 		p.lastRTTMs = rtt
 		p.lastProbeOK = now
 		if p.mode == "direct" {
@@ -439,8 +453,17 @@ func (p *PathController) step(ctx context.Context) bool {
 			p.failbackBackoff = p.cfg.FailbackInterval
 			p.lastSwitchAt = time.Now()
 			p.lastSwitchReason = fmt.Sprintf("auto failback (rtt=%.2fms)", okRTT)
+			fbCount := p.failbackCount
 			p.mu.Unlock()
 			log.Printf("[path] FAILBACK succeeded -> direct %s (rtt=%.2fms)", p.cfg.DirectEndpoint, okRTT)
+			if p.cfg.Hub != nil {
+				p.cfg.Hub.PublishLocal("failback", "auto failback -> direct", fmt.Sprintf("%s (rtt %.2f ms)", p.cfg.DirectEndpoint, okRTT), okRTT, map[string]any{
+					"mode":           "direct",
+					"endpoint":       p.cfg.DirectEndpoint,
+					"rtt_ms":         okRTT,
+					"failback_count": fbCount,
+				})
+			}
 			return false
 		}
 		// Direct still down: revert immediately to relay, increase backoff (hysteresis), and roam back
@@ -458,6 +481,9 @@ func (p *PathController) step(ctx context.Context) bool {
 	}
 
 	// Probe failed
+	if p.consecutiveFails == 0 {
+		p.firstFailAt = now
+	}
 	p.consecutiveFails++
 	fails := p.consecutiveFails
 	if p.auto && p.mode == "direct" && fails >= p.cfg.FailoverThreshold {
@@ -474,22 +500,53 @@ func (p *PathController) step(ctx context.Context) bool {
 		p.failbackBackoff = p.cfg.FailbackInterval
 		p.lastSwitchAt = time.Now()
 		p.lastFailbackAttempt = time.Now()
-		p.lastSwitchReason = fmt.Sprintf("auto failover (%d missed probes)", fails)
+		detectMs := float64(time.Since(p.firstFailAt).Microseconds()) / 1000.0
+		if p.firstFailAt.IsZero() {
+			detectMs = float64(fails) * float64(p.cfg.ProbeTimeout.Milliseconds())
+		}
+		p.firstFailAt = time.Time{}
+		foCount := p.failoverCount
+		p.lastSwitchReason = fmt.Sprintf("auto failover (%d missed probes, %.0fms)", fails, detectMs)
 		p.mu.Unlock()
 
 		// Fire an immediate burst over wg0 so WireGuard transmits through the relay
 		// and the responder roams to the relay within 1 RTT.
 		t0 := time.Now()
 		if rttRelay, rerr := p.burstRoam(ctx); rerr == nil {
+			roamMs := float64(time.Since(t0).Microseconds()) / 1000.0
 			p.mu.Lock()
 			p.lastRTTMs = rttRelay
 			p.relayRTTMs = rttRelay
 			p.lastProbeOK = time.Now()
 			p.mu.Unlock()
 			log.Printf("[path] relay active %s (roam+rtt=%.2fms, total=%.2fms)",
-				p.cfg.RelayEndpoint, rttRelay, float64(time.Since(t0).Microseconds())/1000.0)
+				p.cfg.RelayEndpoint, rttRelay, roamMs)
+			if p.cfg.Hub != nil {
+				p.cfg.Hub.PublishLocal("failover", "auto failover -> blind relay",
+					fmt.Sprintf("detected in %.0f ms · %s (rtt %.2f ms)", detectMs, p.cfg.RelayEndpoint, rttRelay),
+					detectMs,
+					map[string]any{
+						"mode":           "relay",
+						"endpoint":       p.cfg.RelayEndpoint,
+						"detect_ms":      detectMs,
+						"roam_ms":        roamMs,
+						"rtt_ms":         rttRelay,
+						"failover_count": foCount,
+					})
+			}
 		} else {
 			log.Printf("[path] immediate post-failover roam burst error (will retry): %v", rerr)
+			if p.cfg.Hub != nil {
+				p.cfg.Hub.PublishLocal("failover", "auto failover -> blind relay",
+					fmt.Sprintf("detected in %.0f ms · %s", detectMs, p.cfg.RelayEndpoint),
+					detectMs,
+					map[string]any{
+						"mode":           "relay",
+						"endpoint":       p.cfg.RelayEndpoint,
+						"detect_ms":      detectMs,
+						"failover_count": foCount,
+					})
+			}
 		}
 		return false
 	}

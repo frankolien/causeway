@@ -33,6 +33,7 @@ type MoveConfig struct {
 	Store       *RecordStore
 	Syncer      *SyncServer
 	FullResync  func() error
+	Hub         *EventHub
 }
 
 type MoveManager struct {
@@ -618,10 +619,78 @@ func (m *MoveManager) handleControlMove(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	res, err := m.executeMove(r.Context(), req, emit)
+	dashEmit := func(ev MoveEvent) {
+		emit(ev)
+		if m.cfg.Hub == nil {
+			return
+		}
+		data := map[string]any{
+			"transfer_id": req.TransferID,
+			"machine":     req.Machine,
+			"from":        strings.ToLower(m.cfg.Cluster),
+			"to":          strings.ToLower(m.cfg.PeerCluster),
+			"phase":       ev.Phase,
+		}
+		if ev.BytesSent > 0 {
+			data["bytes_sent"] = ev.BytesSent
+		}
+		if ev.TotalBytes > 0 {
+			data["total_bytes"] = ev.TotalBytes
+		}
+		if ev.Mbps > 0 {
+			data["mbps"] = ev.Mbps
+		}
+		title := fmt.Sprintf("move %s [%s]", req.Machine, ev.Phase)
+		detail := ev.Message
+		if ev.Phase == "transfer" && ev.TotalBytes > 0 && detail == "" {
+			detail = fmt.Sprintf("sent %d / %d B (%.1f Mbps)", ev.BytesSent, ev.TotalBytes, ev.Mbps)
+		}
+		m.cfg.Hub.PublishLocal("move_phase", title, detail, 0, data)
+	}
+
+	res, err := m.executeMove(r.Context(), req, dashEmit)
 	if err != nil {
+		if m.cfg.Hub != nil {
+			m.cfg.Hub.PublishLocal("move_error", fmt.Sprintf("move %s failed", req.Machine), err.Error(), 0, map[string]any{
+				"transfer_id": req.TransferID,
+				"machine":     req.Machine,
+				"from":        strings.ToLower(m.cfg.Cluster),
+				"to":          strings.ToLower(m.cfg.PeerCluster),
+				"phase":       "error",
+				"error":       err.Error(),
+			})
+		}
 		emit(MoveEvent{Phase: "error", Error: err.Error(), Done: true})
 		return
+	}
+	if m.cfg.Hub != nil && res != nil {
+		restoreTotalMs := res.TargetDiskMs + res.TargetCreateMs + res.StateRestoreMs + res.HealthWaitMs
+		m.cfg.Hub.PublishLocal(
+			"move_done",
+			fmt.Sprintf("moved %s: %s -> %s", res.MachineName, res.SourceCluster, res.TargetCluster),
+			fmt.Sprintf("%s -> %s · downtime %.0f ms · sha256 %s", res.SourceIP, res.TargetIP, res.DowntimeMs, res.SHA256[:12]),
+			res.DowntimeMs,
+			map[string]any{
+				"transfer_id": res.TransferID,
+				"machine":     res.MachineName,
+				"from":        strings.ToLower(res.SourceCluster),
+				"to":          strings.ToLower(res.TargetCluster),
+				"phase":       "done",
+				"source_ip":   res.SourceIP,
+				"target_ip":   res.TargetIP,
+				"sha256":      res.SHA256,
+				"bytes_sent":  res.TransferBytes,
+				"total_bytes": res.TransferBytes,
+				"mbps":        res.TransferMbps,
+				"point_ms":    res.PointCaptureMs,
+				"quiesce_ms":  res.QuiescePackMs,
+				"transfer_ms": res.TransferMs,
+				"restore_ms":  restoreTotalMs,
+				"cutover_ms":  res.DNSCutoverMs,
+				"downtime_ms": res.DowntimeMs,
+				"total_ms":    res.TotalElapsedMs,
+			},
+		)
 	}
 	emit(MoveEvent{Phase: "done", Done: true, Result: res})
 }

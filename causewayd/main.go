@@ -100,8 +100,9 @@ func main() {
 	peerSync := flag.String("peer-sync", "", "peer sync HTTP URL (e.g. http://169.254.200.2:7453)")
 	nftSync := flag.Bool("nft-sync", true, "dynamically update nftables @linked_local and @linked_remote sets")
 
-	// Path failover & control flags
+	// Path failover, control & read-only dashboard flags
 	controlListen := flag.String("control-listen", "127.0.0.1:7454", "local HTTP control listen addr (empty to disable)")
+	uiListen := flag.String("ui-listen", "127.0.0.1:7456", "read-only live dashboard HTTP listen addr (empty to disable)")
 	wgIface := flag.String("wg-iface", "wg0", "WireGuard interface name")
 	wgPeer := flag.String("wg-peer", "", "WireGuard peer public key (enables path controller when set with direct & relay endpoints)")
 	directEndpoint := flag.String("direct-endpoint", "", "direct WireGuard peer endpoint (ip:port)")
@@ -133,7 +134,8 @@ func main() {
 
 	vc := NewVirtaxClient(*apiAddr, apiKey)
 	store := NewRecordStore(*cluster, *peerCluster)
-	syncer := NewSyncServer(store, *peerSync, *nftSync)
+	hub := NewEventHub(*cluster, *peerSync)
+	syncer := NewSyncServer(store, *peerSync, *nftSync, hub)
 	pathCtrl := NewPathController(PathConfig{
 		Iface:             *wgIface,
 		PeerPubKey:        *wgPeer,
@@ -144,6 +146,7 @@ func main() {
 		ProbeTimeout:      *probeTimeout,
 		FailoverThreshold: *failoverThreshold,
 		FailbackInterval:  *failbackInterval,
+		Hub:               hub,
 	})
 
 	// Resolve linked network name -> ID
@@ -203,12 +206,29 @@ func main() {
 		Store:       store,
 		Syncer:      syncer,
 		FullResync:  fullResync,
+		Hub:         hub,
 	})
 
-	// Start HTTP peer sync & move server on wg0
+	dashSrv := NewDashboardServer(DashboardConfig{
+		Cluster:     *cluster,
+		PeerCluster: *peerCluster,
+		NetworkName: *networkName,
+		LinkedNetID: linkedNetID,
+		DNSListen:   *dnsListen,
+		SyncListen:  *syncListen,
+		PeerSyncURL: *peerSync,
+		WgIface:     *wgIface,
+		Virtax:      vc,
+		Store:       store,
+		PathCtrl:    pathCtrl,
+		Hub:         hub,
+	})
+
+	// Start HTTP peer sync, move & dashboard peer-state server on wg0
 	peerMux := http.NewServeMux()
 	peerMux.Handle("/", syncer.Handler())
 	moveMgr.RegisterPeerRoutes(peerMux)
+	dashSrv.RegisterPeerRoutes(peerMux)
 	httpSrv := &http.Server{
 		Addr:    *syncListen,
 		Handler: peerMux,
@@ -258,6 +278,9 @@ func main() {
 			}
 		}()
 	}
+
+	// Start read-only live dashboard HTTP server
+	uiSrv := dashSrv.Run(ctx, *uiListen)
 
 	// Start path failover controller if configured
 	if pathCtrl.Enabled() {
@@ -319,6 +342,14 @@ func main() {
 							if *nftSync {
 								syncNftSet("linked_local", store.LocalIPs())
 							}
+							hub.PublishLocal(
+								"vm_created",
+								fmt.Sprintf("VM %s.%s.causeway online", r.Name, *cluster),
+								fmt.Sprintf("%s (%s)", r.IP, r.ID),
+								0,
+								map[string]any{"machine": r.Name, "ip": r.IP, "id": r.ID},
+							)
+							go dashSrv.RefreshLocalMachines(ctx)
 							syncer.TriggerPush()
 						}
 					} else if store.RemoveLocal(ev.Machine) {
@@ -329,12 +360,23 @@ func main() {
 						syncer.TriggerPush()
 					}
 				case "removed":
-					if ev.Machine != "" && store.RemoveLocal(ev.Machine) {
-						log.Printf("event removed (at=%d): %s", ev.At, ev.Machine)
-						if *nftSync {
-							syncNftSet("linked_local", store.LocalIPs())
+					if ev.Machine != "" {
+						removed := store.RemoveLocal(ev.Machine)
+						if removed {
+							log.Printf("event removed (at=%d): %s", ev.At, ev.Machine)
+							if *nftSync {
+								syncNftSet("linked_local", store.LocalIPs())
+							}
+							hub.PublishLocal(
+								"vm_removed",
+								fmt.Sprintf("VM %s removed on %s", ev.Machine, *cluster),
+								"removed from DNS and nft @linked_local",
+								0,
+								map[string]any{"id": ev.Machine},
+							)
+							syncer.TriggerPush()
 						}
-						syncer.TriggerPush()
+						go dashSrv.RefreshLocalMachines(ctx)
 					}
 				case "changed":
 					if err := fullResync(); err != nil {
@@ -358,6 +400,9 @@ func main() {
 	_ = httpSrv.Shutdown(shutdownCtx)
 	if ctrlSrv != nil {
 		_ = ctrlSrv.Shutdown(shutdownCtx)
+	}
+	if uiSrv != nil {
+		_ = uiSrv.Shutdown(shutdownCtx)
 	}
 	_ = udpSrv.Shutdown()
 	_ = tcpSrv.Shutdown()
